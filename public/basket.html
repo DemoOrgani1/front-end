@@ -243,6 +243,10 @@
                                 <td>Shipping and handling</td>
                                 <th id="orderShipping">$0.00</th>
                             </tr>
+                            <tr id="orderDiscountRow" style="display: none;">
+                                <td>Discount (<span id="orderDiscountCode"></span>)</td>
+                                <th id="orderDiscount">-$0.00</th>
+                            </tr>
                             <tr>
                                 <td>Tax</td>
                                 <th id="orderTax">$0.00</th>
@@ -264,20 +268,26 @@
                     </div>
                     <p class="text-muted">If you have a coupon code, please
                         enter it in the box below.</p>
-                    <form>
+                    <form id="couponForm" onsubmit="applyCoupon(); return false;">
                         <div class="input-group">
 
-                            <input type="text" class="form-control">
+                            <input type="text" class="form-control" id="couponCode" maxlength="64"
+                                   autocomplete="off" aria-label="Coupon code">
 
                                 <span class="input-group-btn">
 
-					<button class="btn btn-primary" type="button"><i
+					<button class="btn btn-primary" type="submit" id="applyCoupon" title="Apply coupon"><i
                             class="fa fa-gift"></i></button>
 
 				    </span>
                         </div>
                         <!-- /input-group -->
                     </form>
+                    <div id="couponApplied" style="display: none; margin-top: 10px;">
+                        Coupon <strong id="couponAppliedCode"></strong> applied.
+                        <a href="#" onclick="removeCoupon(); return false;">Remove</a>
+                    </div>
+                    <div id="couponMessage" class="text-danger" style="margin-top: 10px;"></div>
                 </div>
 
             </div>
@@ -334,6 +344,103 @@ _________________________________________________________ -->
         });
     }
 
+    /* ---- Coupons ----
+     * The applied code is kept in sessionStorage (see client.js getAppliedCoupon) and sent with the order.
+     * The discount shown comes from the orders service's quote, which uses the same arithmetic as checkout.
+     * The quote is refreshed on every page load, so a coupon that no longer fits the cart is dropped. */
+    var SHIPPING = 4.99;
+    var basketSubtotal = 0;
+    var couponQuote = null;
+    var couponRefreshTimer = null;
+
+    function renderOrderSummary() {
+        $('#orderSubtotal').text('$' + basketSubtotal.toFixed(2));
+        $('#orderShipping').text('$' + SHIPPING.toFixed(2));
+        if (couponQuote) {
+            $('#orderDiscountCode').text(couponQuote.code);
+            $('#orderDiscount').text('-$' + couponQuote.discount.toFixed(2));
+            $('#orderDiscountRow').show();
+            $('#orderGrandTotal').text('$' + couponQuote.total.toFixed(2));
+            $('#couponAppliedCode').text(couponQuote.code);
+            $('#couponApplied').show();
+        } else {
+            $('#orderDiscountRow').hide();
+            $('#couponApplied').hide();
+            $('#orderGrandTotal').text('$' + (basketSubtotal + SHIPPING).toFixed(2));
+        }
+    }
+
+    function showCouponMessage(message) {
+        $('#couponMessage').text(message || '');
+    }
+
+    function requestCouponQuote(code, onSuccess, onFailure) {
+        $.ajax({
+            url: "coupons/quote",
+            type: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            data: JSON.stringify({code: code}),
+            success: onSuccess,
+            error: function (jqXHR) {
+                var message = "Could not check the coupon right now. Please try again.";
+                if (jqXHR.status == 401) {
+                    message = "Please log in to use a coupon.";
+                } else if (jqXHR.responseJSON && jqXHR.responseJSON.message) {
+                    message = jqXHR.responseJSON.message;
+                }
+                onFailure(message);
+            }
+        });
+    }
+
+    function applyCoupon() {
+        var code = $.trim($('#couponCode').val());
+        if (!code) {
+            showCouponMessage("Please enter a coupon code.");
+            return;
+        }
+        requestCouponQuote(code, function (quote) {
+            couponQuote = quote;
+            setAppliedCoupon(quote.code);
+            showCouponMessage('');
+            $('#couponCode').val('');
+            renderOrderSummary();
+        }, function (message) {
+            showCouponMessage(message);
+        });
+    }
+
+    function removeCoupon() {
+        couponQuote = null;
+        setAppliedCoupon(null);
+        showCouponMessage('');
+        renderOrderSummary();
+    }
+
+    // Cart items load one by one; re-quote the stored coupon once they have settled.
+    function scheduleCouponRefresh() {
+        if (!getAppliedCoupon()) {
+            return;
+        }
+        clearTimeout(couponRefreshTimer);
+        couponRefreshTimer = setTimeout(function () {
+            var code = getAppliedCoupon();
+            if (!code) {
+                return;
+            }
+            requestCouponQuote(code, function (quote) {
+                couponQuote = quote;
+                renderOrderSummary();
+            }, function (message) {
+                couponQuote = null;
+                setAppliedCoupon(null);
+                showCouponMessage("Coupon " + code + " was removed: " + message);
+                renderOrderSummary();
+            });
+        }, 300);
+    }
+
     // function updateCart()
 	// for each item row in cart table call updateToCart (client.js - updateToCart(itemId, quantity, callback))
 	function updateCart() {
@@ -365,7 +472,6 @@ _________________________________________________________ -->
             if (data != null) {
                 var cartTotal = 0;
                 var numItemsInCart = 0;
-                var shipping = 4.99;
                 var orderPlaced = false;
                 $.each(data, function (index, element) {
                     if (element != null && element.itemId != null && element.itemId != "null") {
@@ -414,9 +520,9 @@ _________________________________________________________ -->
                             }
                             $('#numItemsInCart').text('You currently have ' + numItemsInCart + ' item(s) in your cart.');
                             $('#cartTotal').text('$' + cartTotal.toFixed(2));
-                            $('#orderSubtotal').text('$' + cartTotal.toFixed(2));
-                            $('#orderShipping').text('$' + shipping.toFixed(2));
-                            $('#orderGrandTotal').text('$' + (cartTotal + shipping).toFixed(2));
+                            basketSubtotal = cartTotal;
+                            renderOrderSummary();
+                            scheduleCouponRefresh();
                         });
                     }
                 });

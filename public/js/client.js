@@ -84,6 +84,27 @@ function resetTags() {
     location.search = $.query.remove("tags");
 }
 
+/* The coupon applied in the basket, kept for this browser tab until the order is placed. */
+function getAppliedCoupon() {
+    try {
+        return window.sessionStorage.getItem('coupon');
+    } catch (e) {
+        return null;
+    }
+}
+
+function setAppliedCoupon(code) {
+    try {
+        if (code) {
+            window.sessionStorage.setItem('coupon', code);
+        } else {
+            window.sessionStorage.removeItem('coupon');
+        }
+    } catch (e) {
+        // sessionStorage unavailable (e.g. private mode); the coupon just won't persist across reloads.
+    }
+}
+
 function order() {
     if (!$.cookie('logged_in')) {
         $("#user-message").html('<div class="alert alert-danger alert-dismissible" role="alert"><button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button> You must be logged in to place an order.</div>');
@@ -91,14 +112,18 @@ function order() {
     }
 
     var success = false;
+    var coupon = getAppliedCoupon();
     $.ajax({
         url: "orders",
         type: "POST",
         async: false,
+        contentType: "application/json; charset=utf-8",
+        data: JSON.stringify(coupon ? {coupon: coupon} : {}),
         success: function (data, textStatus, jqXHR) {
             if (jqXHR.status == 201) {
                 console.log("Order placed.");
                 $("#user-message").html('<div class="alert alert-success alert-dismissible" role="alert"><button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button> Order placed.</div>');
+                setAppliedCoupon(null);
                 deleteCart();
                 success = true;
             }

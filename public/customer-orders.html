@@ -168,11 +168,16 @@ _________________________________________________________ -->
                         var selfRef = element._links.self.href;
                         var split = selfRef.split("/");
                         var id = split[split.length - 1];
+                        var saving = '';
+                        if (element.couponCode && element.discount > 0) {
+                            saving = '<br><small class="text-success">' + $('<span>').text(element.couponCode).html() +
+                                ': saved $' + element.discount.toFixed(2) + '</small>';
+                        }
                         $('#tableOrders').append('\
                     <tr>\
                         <th># ' + id + '</th>\
                         <td>' + element.date.split(".")[0].replace("T", " ") + '</td>\
-                        <td>$ ' + (element.total).toFixed(2) + '</td>\
+                        <td>$ ' + (element.total).toFixed(2) + saving + '</td>\
                         <td>\
                             <span class="label label-success">Shipped</span>\
                         </td>\

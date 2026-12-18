@@ -136,6 +136,10 @@ _________________________________________________________ -->
                                 </th>
                                 <th id="orderShipping"></th>
                             </tr>
+                            <tr id="orderDiscountRow" style="display: none;">
+                                <th colspan="5" class="text-right">Discount (<span id="orderDiscountCode"></span>)</th>
+                                <th id="orderDiscount"></th>
+                            </tr>
                             <tr>
                                 <th colspan="5" class="text-right">Total</th>
                                 <th id="orderTotal"></th>
@@ -209,7 +213,9 @@ _________________________________________________________ -->
             var cartTotal = 0;
             var numItemsInCart = 0;
             var shipping = 4.99;
-            //$('#orderTotal').text('$' + data.total.toFixed(2));
+            // Orders placed since coupons were added record their own pricing; older ones have shipping = 0.
+            var hasSavedPricing = typeof data.shipping === 'number' && data.shipping > 0 &&
+                typeof data.subtotal === 'number' && typeof data.total === 'number';
             $('#orderNumber').text(id);
             $('#orderDate').text(data.date.split(".")[0].replace("T", " "));
             $('#orderStatus').text("shipped");
@@ -235,9 +241,22 @@ _________________________________________________________ -->
                     numItemsInCart = numItemsInCart + item.quantity;
                 }).always(function () {
                     console.log("Final counts: $" + cartTotal + ", with " + numItemsInCart + " items.");
-                    $('#orderSubtotal').text('$' + cartTotal.toFixed(2));
-                    $('#orderShipping').text('$' + shipping.toFixed(2));
-                    $('#orderTotal').text('$' + (cartTotal + shipping).toFixed(2));
+                    if (hasSavedPricing) {
+                        // Show what was actually charged, as recorded on the order (prices may have changed since).
+                        $('#orderSubtotal').text('$' + data.subtotal.toFixed(2));
+                        $('#orderShipping').text('$' + data.shipping.toFixed(2));
+                        if (data.couponCode && data.discount > 0) {
+                            $('#orderDiscountCode').text(data.couponCode);
+                            $('#orderDiscount').text('-$' + data.discount.toFixed(2));
+                            $('#orderDiscountRow').show();
+                        }
+                        $('#orderTotal').text('$' + data.total.toFixed(2));
+                    } else {
+                        // Orders placed before coupons existed: recalculate as before.
+                        $('#orderSubtotal').text('$' + cartTotal.toFixed(2));
+                        $('#orderShipping').text('$' + shipping.toFixed(2));
+                        $('#orderTotal').text('$' + (cartTotal + shipping).toFixed(2));
+                    }
                 });
             })
             $('#addressInvoice').replaceWith('\
