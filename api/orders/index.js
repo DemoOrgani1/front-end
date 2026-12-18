@@ -40,9 +40,17 @@
     });
   });
 
+  // Only a single order by id is proxied. Anything else (e.g. /orders/../coupons or
+  // /orders/%2e%2e/coupons, which the orders service would normalise to its internal
+  // coupon admin API, or /orders/search/...) is refused.
+  var ORDER_PATH = /^\/orders\/[A-Za-z0-9]+$/;
+
   app.get("/orders/*", function (req, res, next) {
-    var url = endpoints.ordersUrl + req.url.toString();
-    request.get(url).pipe(res);
+    var path = req.url.toString().split("?")[0];
+    if (!ORDER_PATH.test(path)) {
+      return res.status(404).json({message: "Not found."});
+    }
+    request.get(endpoints.ordersUrl + path).pipe(res);
   });
 
   app.post("/orders", function(req, res, next) {
@@ -73,6 +81,11 @@
               "card": null,
               "items": endpoints.cartsUrl + "/" + custId + "/items"
             };
+            // Optional coupon; orders validates it (and rejects unknown codes) before taking payment.
+            var coupon = req.body && typeof req.body.coupon === "string" ? req.body.coupon.trim() : "";
+            if (coupon) {
+              order.coupon = coupon;
+            }
             callback(null, order, addressLink, cardLink);
           });
         },

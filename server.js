@@ -10,6 +10,7 @@ var request      = require("request")
   , helpers      = require("./helpers")
   , cart         = require("./api/cart")
   , catalogue    = require("./api/catalogue")
+  , coupons      = require("./api/coupons")
   , orders       = require("./api/orders")
   , user         = require("./api/user")
   , metrics      = require("./api/metrics")
@@ -47,6 +48,7 @@ process.argv.forEach(function (val, index, array) {
 /* Mount API endpoints */
 app.use(cart);
 app.use(catalogue);
+app.use(coupons);
 app.use(orders);
 app.use(user);
 

@@ -107,7 +107,9 @@ function order() {
             response_payload = JSON.parse(jqXHR.responseText)
             console.log('error: ' + jqXHR.responseText);
             if (jqXHR.status == 406) {
-                $("#user-message").html('<div class="alert alert-danger alert-dismissible" role="alert"><button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button> Error placing order. ' + response_payload.message + '</div>');
+                // The message can contain shopper input (e.g. a coupon code), so insert it as text, never as HTML.
+                $("#user-message").html('<div class="alert alert-danger alert-dismissible" role="alert"><button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button> Error placing order. <span class="order-error-message"></span></div>');
+                $("#user-message .order-error-message").text(response_payload.message);
             }
         }
     });
