@@ -65,7 +65,7 @@
 
     async.waterfall([
         function (callback) {
-          request(endpoints.customersUrl + "/" + custId, function (error, response, body) {
+          request.get(endpoints.customersUrl + "/" + custId, function (error, response, body) {
             if (error || body.status_code === 500) {
               callback(error);
               return;
@@ -138,7 +138,7 @@
             body: order
           };
           console.log("Posting Order: " + JSON.stringify(order));
-          request(options, function (error, response, body) {
+          request.post(options, function (error, response, body) {
             if (error) {
               return callback(error);
             }

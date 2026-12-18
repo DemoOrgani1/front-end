@@ -354,7 +354,10 @@ _________________________________________________________ -->
     var couponRefreshTimer = null;
 
     function renderOrderSummary() {
-        $('#orderSubtotal').text('$' + basketSubtotal.toFixed(2));
+        // With a coupon, every row comes from the orders quote so the summary always adds up
+        // (orders prices from the cart's stored unit prices, which can differ from the catalogue's).
+        var subtotal = couponQuote ? couponQuote.subtotal : basketSubtotal;
+        $('#orderSubtotal').text('$' + subtotal.toFixed(2));
         $('#orderShipping').text('$' + SHIPPING.toFixed(2));
         if (couponQuote) {
             $('#orderDiscountCode').text(couponQuote.code);
@@ -389,7 +392,8 @@ _________________________________________________________ -->
                 } else if (jqXHR.responseJSON && jqXHR.responseJSON.message) {
                     message = jqXHR.responseJSON.message;
                 }
-                onFailure(message);
+                // 400/406 mean the coupon itself was refused; anything else is a temporary failure.
+                onFailure(message, jqXHR.status == 400 || jqXHR.status == 406);
             }
         });
     }
@@ -430,9 +434,20 @@ _________________________________________________________ -->
                 return;
             }
             requestCouponQuote(code, function (quote) {
+                if (code !== getAppliedCoupon()) {
+                    return; // the shopper applied or removed a coupon while this was in flight
+                }
                 couponQuote = quote;
                 renderOrderSummary();
-            }, function (message) {
+            }, function (message, couponRefused) {
+                if (code !== getAppliedCoupon()) {
+                    return;
+                }
+                if (!couponRefused) {
+                    // Temporary failure: keep the coupon; orders re-checks it at checkout anyway.
+                    showCouponMessage("Could not refresh coupon " + code + ". It will be checked when you place the order.");
+                    return;
+                }
                 couponQuote = null;
                 setAppliedCoupon(null);
                 showCouponMessage("Coupon " + code + " was removed: " + message);
