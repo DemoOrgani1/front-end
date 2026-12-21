@@ -11,6 +11,7 @@ var request      = require("request")
   , cart         = require("./api/cart")
   , catalogue    = require("./api/catalogue")
   , coupons      = require("./api/coupons")
+  , membership   = require("./api/membership")
   , orders       = require("./api/orders")
   , user         = require("./api/user")
   , metrics      = require("./api/metrics")
@@ -49,6 +50,7 @@ process.argv.forEach(function (val, index, array) {
 app.use(cart);
 app.use(catalogue);
 app.use(coupons);
+app.use(membership);
 app.use(orders);
 app.use(user);
 

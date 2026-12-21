@@ -235,7 +235,7 @@ _________________________________________________________ -->
                     if (data != null) {
                         $.each(data, function (index, element) {
                             $('#products').append('<div class="col-md-4 col-sm-6">\
-                            <div class="product">\
+                            <div class="product stock-scope">\
                                     <div class="flip-container">\
                                         <div class="flipper">\
                                             <div class="front">\
@@ -256,14 +256,18 @@ _________________________________________________________ -->
                                     <div class="text">\
                                         <h3><a href="detail.html?id=' + element.id + '">' + element.name + '</a></h3>\
                                         <p class="price">$' + element.price + '</p>\
+                                        <p class="premium-price text-center" data-price="' + element.price + '"></p>\
+                                        <p class="stock-status text-center" data-stock="' + element.count + '"></p>\
                                         <p class="buttons">\
                                             <a href="detail.html?id=' + element.id + '" class="btn btn-default">View detail</a>\
-                                            <a href="#" onclick="addToCart(\'' + element.id + '\')" class="btn btn-primary"><i class="fa fa-shopping-cart"></i>Add to cart</a>\
+                                            <a href="#" onclick="addToCart(\'' + element.id + '\'); return false;" class="btn btn-primary add-to-cart"><i class="fa fa-shopping-cart"></i>Add to cart</a>\
                                         </p>\
                                     </div>\
                                 </div>\
                             </div>');
                         });
+                        showMemberPrices('#products');
+                        showStock('#products');
                     }
                 });
             } );

@@ -72,8 +72,9 @@
             if (error) {
                 return next(error);
             }
-            var data = JSON.parse(body);
-            if (data.status_code !== 500 && data._embedded.card.length !== 0 ) {
+            var data = helpers.parseJson(body);
+            if (data && data.status_code !== 500 && data._embedded && data._embedded.card
+                && data._embedded.card.length !== 0) {
                 var resp = {
                     "number": data._embedded.card[0].longNum.slice(-4)
                 };
@@ -95,8 +96,9 @@
             if (error) {
                 return next(error);
             }
-            var data = JSON.parse(body);
-            if (data.status_code !== 500 && data._embedded.address.length !== 0 ) {
+            var data = helpers.parseJson(body);
+            if (data && data.status_code !== 500 && data._embedded && data._embedded.address
+                && data._embedded.address.length !== 0) {
                 var resp = data._embedded.address[0];
                 return helpers.respondSuccessBody(res, JSON.stringify(resp));
             }
@@ -238,7 +240,8 @@
                 console.log("set cookie" + custId);
                 res.status(200);
                 res.cookie(cookie_name, req.session.id, {
-                    maxAge: 3600000
+                    maxAge: 3600000,
+                    sameSite: 'lax'
                 }).send({id: custId});
                 console.log("Sent cookies.");
                 res.end();
@@ -265,7 +268,12 @@
                         }
                         if (response.statusCode == 200 && body != null && body != "") {
                             console.log(body);
-                            var customerId = JSON.parse(body).user.id;
+                            var data = helpers.parseJson(body);
+                            if (!data || !data.user || !data.user.id) {
+                                callback(true); // unusable answer from user: not logged in
+                                return;
+                            }
+                            var customerId = data.user.id;
                             console.log(customerId);
                             req.session.customerId = customerId;
                             callback(null, customerId);
@@ -303,7 +311,8 @@
                 }
                 res.status(200);
                 res.cookie(cookie_name, req.session.id, {
-                    maxAge: 3600000
+                    maxAge: 3600000,
+                    sameSite: 'lax'
                 }).send('Cookie is set');
                 console.log("Sent cookies.");
                 res.end();

@@ -134,6 +134,11 @@ _________________________________________________________ -->
                     $("#login").remove();
                     $("#register").remove();
                     $("#howdy").append('<a href="#">Logged in as ' + username + '<\/a>').hide().fadeIn(200);
+                    loadMembership(function (status) {
+                        if (status && status.premium) {
+                            $("#howdy").append(' <a href="customer-orders.html" class="label label-warning" id="premiumBadge" title="Premium member: 10% off and free shipping">&#9733; Premium<\/a>');
+                        }
+                    });
                     $("#logout").hide().fadeIn(200);
                 } else {
                     $("#howdy").remove()

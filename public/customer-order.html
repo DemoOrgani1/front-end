@@ -104,6 +104,13 @@ _________________________________________________________ -->
 
                     <p class="lead">Order was placed on
                         <strong id="orderDate"></strong> and is currently <strong id="orderStatus"></strong>.</p>
+                    <div id="user-message"></div>
+                    <p id="cancelledNote" class="text-muted" style="display: none;"></p>
+                    <p id="cancelOrderBox" style="display: none;">
+                        <button type="button" class="btn btn-default" id="cancelOrderButton" onclick="cancelOrder()">
+                            <i class="fa fa-times"></i> Cancel order</button>
+                        <small class="text-muted">You can cancel until the order ships; its items go back into stock.</small>
+                    </p>
                     <p class="text-muted">If you have any questions, please feel
                         free to <a href="#">contact us</a>, our
                         customer service center is working for you 24/7.</p>
@@ -130,19 +137,26 @@ _________________________________________________________ -->
                                 </th>
                                 <th id="orderSubtotal"></th>
                             </tr>
-                            <tr>
-                                <th colspan="5" class="text-right">Shipping and
-                                    handling
-                                </th>
-                                <th id="orderShipping"></th>
+                            <tr id="orderMemberRow" style="display: none;">
+                                <th colspan="5" class="text-right">Premium member discount (10%)</th>
+                                <th id="orderMemberDiscount" class="text-success"></th>
                             </tr>
                             <tr id="orderDiscountRow" style="display: none;">
                                 <th colspan="5" class="text-right">Discount (<span id="orderDiscountCode"></span>)</th>
                                 <th id="orderDiscount"></th>
                             </tr>
                             <tr>
+                                <th colspan="5" class="text-right">Shipping and
+                                    handling
+                                </th>
+                                <th id="orderShipping"></th>
+                            </tr>
+                            <tr>
                                 <th colspan="5" class="text-right">Total</th>
                                 <th id="orderTotal"></th>
+                            </tr>
+                            <tr id="orderSavingsRow" style="display: none;">
+                                <td colspan="6" class="text-right text-success" id="orderSavings"></td>
                             </tr>
                             </tfoot>
                         </table>
@@ -203,22 +217,97 @@ _________________________________________________________ -->
 </script>
 
 <script>
+    /* ---- Status and cancellation ---- */
+    var currentOrderId = null;
+
+    function renderOrderStatus(id, order) {
+        currentOrderId = id;
+        $('#orderStatus').text(orderStatusLabel(order.status).text.toLowerCase());
+        $('#cancelOrderBox').toggle(order.status === 'PLACED');
+        if (order.status === 'CANCELLED') {
+            var when = order.cancelledAt ? ' on ' + String(order.cancelledAt).split('.')[0].replace('T', ' ') : '';
+            $('#cancelledNote').text('This order was cancelled' + when + '. ' +
+                (order.stockRestored === false ? 'Its items are being returned to stock. ' : 'Its items were returned to stock. ') +
+                'The payment was not refunded automatically; please contact us for a refund.').show();
+        } else {
+            $('#cancelledNote').hide();
+        }
+    }
+
+    function cancelOrder() {
+        if (!currentOrderId || !window.confirm('Cancel this order? Its items will go back into stock.')) {
+            return;
+        }
+        $('#cancelOrderButton').prop('disabled', true);
+        $.ajax({
+            url: "/orders/" + encodeURIComponent(currentOrderId) + "/cancel",
+            type: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            data: "{}",
+            success: function (order) {
+                renderOrderStatus(currentOrderId, order);
+                showUserMessage('Your order was cancelled.', 'success');
+            },
+            error: function (jqXHR) {
+                $('#cancelOrderButton').prop('disabled', false);
+                showUserMessage(messageFrom(jqXHR, 'Could not cancel the order right now. Please try again.'));
+            }
+        });
+    }
+
+    /* Only "/orders/<24 hex>" is accepted from ?order=: anything else (another site, a javascript: or
+     * protocol-relative URL, a path elsewhere in the shop) is never fetched. */
+    var ORDER_PATH = /^\/orders\/[0-9a-f]{24}$/;
+
+    function showOrderNotFound() {
+        $('#orderNumber').text('');
+        $('#cancelOrderBox').hide();
+        showUserMessage('Order not found.');
+    }
+
+    /* Name and address as text nodes: values from the order are never parsed as HTML. */
+    function addressBlock(customer, address) {
+        customer = customer || {};
+        address = address || {};
+        var lines = [
+            [customer.firstName, customer.lastName],
+            [address.number, address.street],
+            [address.city],
+            [address.country],
+            [address.postcode]
+        ];
+        var p = $('<p></p>');
+        $.each(lines, function (index, parts) {
+            if (index > 0) {
+                p.append($('<br>'));
+            }
+            var text = $.grep(parts, function (part) { return part !== undefined && part !== null && part !== ''; })
+                .join(' ');
+            p.append(document.createTextNode(text));
+        });
+        return p;
+    }
+
     $(document).ready(function () {
-        var orderUrl = $.query.get('order') ? $.query.get('order') : "#";
+        var orderUrl = $.query.get('order');
+        if (typeof orderUrl !== 'string' || !ORDER_PATH.test(orderUrl)) {
+            showOrderNotFound();
+            return;
+        }
         console.log("getting " + orderUrl);
         $.getJSON(orderUrl, {}, function (data) {
-            var selfRef = data._links.self.href;
-            var split = selfRef.split("/");
-            var id = split[split.length - 1];
+            var id = orderUrl.split("/")[2];
             var cartTotal = 0;
             var numItemsInCart = 0;
             var shipping = 4.99;
-            // Orders placed since coupons were added record their own pricing; older ones have shipping = 0.
-            var hasSavedPricing = typeof data.shipping === 'number' && data.shipping > 0 &&
-                typeof data.subtotal === 'number' && typeof data.total === 'number';
+            // Orders placed since coupons were added record their own pricing. Older ones read back with
+            // subtotal and shipping 0; Premium orders legitimately have shipping 0, so check for those too.
+            var hasSavedPricing = typeof data.subtotal === 'number' && typeof data.total === 'number' &&
+                (data.premium === true || data.shipping > 0);
             $('#orderNumber').text(id);
             $('#orderDate').text(data.date.split(".")[0].replace("T", " "));
-            $('#orderStatus').text("shipped");
+            renderOrderStatus(id, data);
             $.each(data.items, function (index, item) {
                 $.getJSON('/catalogue/' + item.itemId, function (data) {
                     console.log(JSON.stringify(data));
@@ -244,13 +333,23 @@ _________________________________________________________ -->
                     if (hasSavedPricing) {
                         // Show what was actually charged, as recorded on the order (prices may have changed since).
                         $('#orderSubtotal').text('$' + data.subtotal.toFixed(2));
-                        $('#orderShipping').text('$' + data.shipping.toFixed(2));
+                        if (data.premium && data.memberDiscount > 0) {
+                            $('#orderMemberDiscount').text('-$' + data.memberDiscount.toFixed(2));
+                            $('#orderMemberRow').show();
+                        }
                         if (data.couponCode && data.discount > 0) {
                             $('#orderDiscountCode').text(data.couponCode);
                             $('#orderDiscount').text('-$' + data.discount.toFixed(2));
                             $('#orderDiscountRow').show();
                         }
+                        $('#orderShipping').text(data.premium ? 'FREE \u2013 Premium' : '$' + data.shipping.toFixed(2));
                         $('#orderTotal').text('$' + data.total.toFixed(2));
+                        var saved = (data.memberDiscount || 0) + (data.discount || 0) + (data.shippingDiscount || 0);
+                        if (saved > 0) {
+                            $('#orderSavings').text('You saved $' + saved.toFixed(2) + ' on this order' +
+                                (data.premium ? ' with Premium.' : '.'));
+                            $('#orderSavingsRow').show();
+                        }
                     } else {
                         // Orders placed before coupons existed: recalculate as before.
                         $('#orderSubtotal').text('$' + cartTotal.toFixed(2));
@@ -259,20 +358,10 @@ _________________________________________________________ -->
                     }
                 });
             })
-            $('#addressInvoice').replaceWith('\
-                <p>' + data.customer.firstName + ' ' + data.customer.lastName + '\
-                    <br>' + data.address.number + ' ' + data.address.street + '\
-                    <br>' + data.address.city + '\
-                    <br>' + data.address.country + '\
-                    <br>' + data.address.postcode + '\
-                </p>');
-            $('#addressShipping').replaceWith('\
-                <p>' + data.customer.firstName + ' ' + data.customer.lastName + '\
-                    <br>' + data.address.number + ' ' + data.address.street + '\
-                    <br>' + data.address.city + '\
-                    <br>' + data.address.country + '\
-                    <br>' + data.address.postcode + '\
-                </p>');
+            $('#addressInvoice').empty().append(addressBlock(data.customer, data.address));
+            $('#addressShipping').empty().append(addressBlock(data.customer, data.address));
+        }).fail(function () {
+            showOrderNotFound();
         });
     });
 </script>

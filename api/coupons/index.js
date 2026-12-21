@@ -8,18 +8,44 @@
 
   var MAX_CODE_LENGTH = 64;
 
+  function loggedInCustomer(req) {
+    return req.cookies.logged_in && req.session.customerId ? req.session.customerId : null;
+  }
+
+  /* Forwards an orders pricing response: 200 as-is, 406 with only its message (plus reason "basket" when the
+   * basket itself was refused, e.g. a quantity below 1, so the page doesn't drop the coupon for it), anything
+   * else as a generic 502. Exception names from orders are never passed to the browser. */
+  function forwardQuote(res, failureMessage) {
+    return function (error, response, body, next) {
+      if (response.statusCode === 200) {
+        return res.status(200).json(body);
+      }
+      if (response.statusCode === 406) {
+        var refused = {message: (body && body.message) || "This coupon cannot be used."};
+        if (body && typeof body.exception === "string" && /InvalidBasketException$/.test(body.exception)) {
+          refused.reason = "basket";
+        }
+        return res.status(406).json(refused);
+      }
+      console.log("Pricing request failed with status " + response.statusCode + ": " + JSON.stringify(body));
+      res.status(502).json({message: failureMessage});
+    };
+  }
+
   /* Previews a coupon against the logged-in customer's cart.
    *
-   * Only this route is exposed to the browser; the coupon admin endpoints on the
-   * orders service are deliberately not proxied. The cart is identified from the
-   * session, never from the request, and orders works out the subtotal itself.
+   * Only these quote routes are exposed to the browser; the coupon admin endpoints on the
+   * orders service are deliberately not proxied. The customer and cart come from the
+   * session, never from the request, and orders works out the prices itself (Premium
+   * members get their 10% first and the coupon applies to the rest).
    *
    * Body: {"code": "SAVE10"}
-   * 200:  {code, type, value, subtotal, discount, shipping, total}
+   * 200:  {code, type, value, subtotal, premium, memberDiscount, discount, shipping, shippingDiscount, total, savings}
    * 406:  {message} when the coupon cannot be used
    */
   app.post("/coupons/quote", function (req, res, next) {
-    if (!req.cookies.logged_in || !req.session.customerId) {
+    var customerId = loggedInCustomer(req);
+    if (!customerId) {
       return res.status(401).json({message: "You must be logged in to use a coupon."});
     }
 
@@ -33,21 +59,55 @@
       json: true,
       body: {
         code: code,
-        items: endpoints.cartsUrl + "/" + req.session.customerId + "/items"
+        customerId: customerId,
+        items: endpoints.cartsUrl + "/" + customerId + "/items"
       }
     };
+    var forward = forwardQuote(res, "Could not check the coupon right now. Please try again.");
     request.post(options, function (error, response, body) {
       if (error) {
         return next(error);
       }
-      if (response.statusCode === 200) {
-        return res.status(200).json(body);
+      forward(error, response, body);
+    });
+  });
+
+  /* Prices the basket exactly as checkout will: Premium 10% and free shipping for members,
+   * then the optional coupon. Logged-out shoppers are priced as non-members on their session
+   * cart and cannot use a coupon.
+   *
+   * Body: {"coupon": "SAVE10"}   (optional)
+   * 200:  {subtotal, premium, memberDiscount, couponCode, couponType, couponValue, discount,
+   *        shipping, shippingDiscount, total, savings}
+   * 406:  {message} when the coupon cannot be used
+   */
+  app.post("/pricing/quote", function (req, res, next) {
+    var customerId = loggedInCustomer(req);
+    var coupon = req.body && typeof req.body.coupon === "string" ? req.body.coupon.trim() : "";
+    if (coupon && !customerId) {
+      return res.status(401).json({message: "You must be logged in to use a coupon."});
+    }
+    if (coupon.length > MAX_CODE_LENGTH) {
+      return res.status(400).json({message: "Please enter a valid coupon code."});
+    }
+    var cartId = customerId || req.session.id;
+    if (!cartId) {
+      return res.status(400).json({message: "No basket."});
+    }
+
+    var body = {items: endpoints.cartsUrl + "/" + cartId + "/items"};
+    if (customerId) {
+      body.customerId = customerId;
+    }
+    if (coupon) {
+      body.coupon = coupon;
+    }
+    var forward = forwardQuote(res, "Could not price the basket right now. Please try again.");
+    request.post({uri: endpoints.ordersUrl + "/pricing/quote", json: true, body: body}, function (error, response, resBody) {
+      if (error) {
+        return next(error);
       }
-      if (response.statusCode === 406) {
-        return res.status(406).json({message: (body && body.message) || "This coupon cannot be used."});
-      }
-      console.log("Coupon quote failed with status " + response.statusCode + ": " + JSON.stringify(body));
-      res.status(502).json({message: "Could not check the coupon right now. Please try again."});
+      forward(error, response, resBody);
     });
   });
 

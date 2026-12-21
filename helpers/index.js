@@ -22,6 +22,31 @@
       send(ret);
   };
 
+  /* Parses a JSON response body from another service. Returns null instead of throwing when the
+   * body isn't JSON (an HTML error page, an empty body), so a failing service can't crash the
+   * process from inside a request callback. Already-parsed objects are returned as they are. */
+  helpers.parseJson = function(body) {
+    if (body !== null && typeof body === "object") {
+      return body;
+    }
+    if (typeof body !== "string" || body === "") {
+      return null;
+    }
+    try {
+      return JSON.parse(body);
+    } catch (e) {
+      return null;
+    }
+  };
+
+  /* An error for a service that answered with something unusable; reported as 502 Bad Gateway. */
+  helpers.upstreamError = function(service, statusCode) {
+    var err = new Error("The " + service + " service is not available right now.");
+    err.status = 502;
+    err.upstreamStatus = statusCode;
+    return err;
+  };
+
   helpers.sessionMiddleware = function(err, req, res, next) {
     if(!req.cookies.logged_in) {
       res.session.customerId = null;

@@ -84,6 +84,95 @@ function resetTags() {
     location.search = $.query.remove("tags");
 }
 
+/* ---- Premium membership ----
+ * Members get 10% off and free shipping; the orders service does the real pricing. These helpers only
+ * display status and member prices. ES5 only (the e2e tests run in PhantomJS). */
+var PREMIUM_SHIPPING = 4.99;
+var membershipCache;          // undefined = not loaded yet; null = logged out or unavailable
+var membershipWaiting = null; // callbacks waiting for the in-flight request
+
+/* Calls back with the logged-in customer's membership status, or null when logged out / unavailable.
+ * One request per page, shared by every caller. */
+function loadMembership(callback) {
+    if (!$.cookie('logged_in')) {
+        return callback(null);
+    }
+    if (membershipCache !== undefined) {
+        return callback(membershipCache);
+    }
+    if (membershipWaiting) {
+        membershipWaiting.push(callback);
+        return;
+    }
+    membershipWaiting = [callback];
+    $.ajax({
+        url: "/membership",
+        type: "GET",
+        dataType: "json",
+        success: function (data) {
+            finishMembership(data);
+        },
+        error: function () {
+            finishMembership(null);
+        }
+    });
+}
+
+function finishMembership(status) {
+    membershipCache = status;
+    var waiting = membershipWaiting || [];
+    membershipWaiting = null;
+    for (var i = 0; i < waiting.length; i++) {
+        waiting[i](status);
+    }
+}
+
+/* Joins (join = true) or cancels Premium for the logged-in customer; calls back (error, status). */
+function setMembership(join, callback) {
+    $.ajax({
+        url: "/membership",
+        type: join ? "POST" : "DELETE",
+        dataType: "json",
+        success: function (status) {
+            membershipCache = status;
+            callback(null, status);
+        },
+        error: function (jqXHR) {
+            callback((jqXHR.responseJSON && jqXHR.responseJSON.message) || "Could not update Premium membership.");
+        }
+    });
+}
+
+/* Price after the 10% member discount, rounded to cents like the orders service (half up). Works in whole
+ * cents so prices like 1.15 round the same way as the server (discount 0.12, price 1.03). */
+function memberPrice(price) {
+    var cents = Math.round(price * 100);
+    var discountCents = Math.floor(cents / 10 + 0.5);
+    return (cents - discountCents) / 100;
+}
+
+/* Fills every .premium-price[data-price] under root: members see their price, logged-in non-members
+ * see what members pay. Nothing is shown when logged out. */
+function showMemberPrices(root) {
+    loadMembership(function (status) {
+        if (!status) {
+            return;
+        }
+        $(root || document).find('.premium-price').each(function () {
+            var price = parseFloat($(this).attr('data-price'));
+            if (isNaN(price)) {
+                return;
+            }
+            var text = '$' + memberPrice(price).toFixed(2);
+            if (status.premium) {
+                $(this).empty().append($('<strong class="text-success">').text('Premium price ' + text));
+            } else {
+                $(this).empty().append($('<small class="text-muted">').text('Premium members pay ' + text));
+            }
+        });
+    });
+}
+
 /* The coupon applied in the basket, kept for this browser tab until the order is placed. */
 function getAppliedCoupon() {
     try {
@@ -129,16 +218,98 @@ function order() {
             }
         },
         error: function (jqXHR, textStatus, errorThrown) {
-            response_payload = JSON.parse(jqXHR.responseText)
-            console.log('error: ' + jqXHR.responseText);
-            if (jqXHR.status == 406) {
-                // The message can contain shopper input (e.g. a coupon code), so insert it as text, never as HTML.
-                $("#user-message").html('<div class="alert alert-danger alert-dismissible" role="alert"><button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button> Error placing order. <span class="order-error-message"></span></div>');
-                $("#user-message .order-error-message").text(response_payload.message);
+            var response_payload = {};
+            try {
+                response_payload = JSON.parse(jqXHR.responseText) || {};
+            } catch (e) {
+                response_payload = {};
             }
+            console.log('error: ' + jqXHR.responseText);
+            // 406: refused (coupon, basket, out of stock); 503: stock couldn't be checked. Others: generic.
+            var message = (jqXHR.status == 406 || jqXHR.status == 503) && response_payload.message
+                ? response_payload.message : "Something went wrong. Please try again.";
+            // The message can contain shopper input (e.g. a coupon code), so insert it as text, never as HTML.
+            $("#user-message").html('<div class="alert alert-danger alert-dismissible" role="alert"><button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button> Error placing order. <span class="order-error-message"></span></div>');
+            $("#user-message .order-error-message").text(message);
         }
     });
     return success;
+}
+
+/* The {message} of an error response, whether or not jQuery parsed it; otherwise the fallback. */
+function messageFrom(jqXHR, fallback) {
+    if (jqXHR.responseJSON && jqXHR.responseJSON.message) {
+        return jqXHR.responseJSON.message;
+    }
+    try {
+        var parsed = JSON.parse(jqXHR.responseText);
+        if (parsed && parsed.message) {
+            return parsed.message;
+        }
+    } catch (e) {
+        // not JSON
+    }
+    return fallback;
+}
+
+/* Shows a message to the shopper: in #user-message when the page has one, otherwise as an alert. */
+function showUserMessage(message, kind) {
+    var box = $('#user-message');
+    if (!box.length) {
+        window.alert(message);
+        return;
+    }
+    var alert = $('<div class="alert alert-dismissible" role="alert">' +
+        '<button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button> </div>');
+    alert.addClass(kind === 'success' ? 'alert-success' : 'alert-danger');
+    alert.append(document.createTextNode(message));
+    box.empty().append(alert);
+}
+
+/* ---- Stock ----
+ * Socks carry their stock as `count`. Pages mark stock elements with data-stock and the matching
+ * Add to cart link with class add-to-cart inside the same .stock-scope element. */
+var LOW_STOCK = 5;
+
+function stockLabel(count) {
+    if (typeof count !== 'number' || isNaN(count)) {
+        return null;
+    }
+    if (count <= 0) {
+        return {text: 'Out of stock', css: 'text-danger', soldOut: true};
+    }
+    if (count <= LOW_STOCK) {
+        return {text: 'Only ' + count + ' left', css: 'text-warning', soldOut: false};
+    }
+    return null;
+}
+
+/* Fills every [data-stock] under root, and disables the Add to cart link next to sold-out socks. */
+function showStock(root) {
+    $(root || document).find('[data-stock]').addBack('[data-stock]').each(function () {
+        var label = stockLabel(parseInt($(this).attr('data-stock'), 10));
+        $(this).empty();
+        if (!label) {
+            return;
+        }
+        $(this).append($('<strong>').addClass(label.css).text(label.text));
+        if (label.soldOut) {
+            $(this).closest('.stock-scope').find('.add-to-cart')
+                .addClass('disabled').attr('aria-disabled', 'true').attr('onclick', 'return false;')
+                .attr('title', 'Out of stock');
+        }
+    });
+}
+
+/* Order status as shown to the shopper. Orders saved before statuses existed count as shipped. */
+function orderStatusLabel(status) {
+    if (status === 'PLACED') {
+        return {text: 'Placed', css: 'label-info'};
+    }
+    if (status === 'CANCELLED') {
+        return {text: 'Cancelled', css: 'label-default'};
+    }
+    return {text: 'Shipped', css: 'label-success'};
 }
 
 function deleteCart() {
@@ -169,8 +340,11 @@ function addToCart(id) {
         },
         error: function (jqXHR, textStatus, errorThrown) {
             console.error('Could not add item: ' + id + ', due to: ' + textStatus + ' | ' + errorThrown);
+            // e.g. 409 "Holy is out of stock." / "Only 1 of Holy left."
+            showUserMessage(messageFrom(jqXHR, "Could not add this sock to your basket."));
         }
     });
+    return false;
 }
 
 // function update To Cart(itemId, quantity, callback)
@@ -188,7 +362,8 @@ function updateToCart(id, quantity, next) {
         },
         error: function (jqXHR, textStatus, errorThrown) {
             console.error('Could not update item: ' + id + ', due to: ' + textStatus + ' | ' + errorThrown);
-            next();
+            // Pass the reason on (e.g. "Quantity must be a whole number of at least 1.") so the page can show it.
+            next((jqXHR.responseJSON && jqXHR.responseJSON.message) || "Could not update an item in your basket.");
         }
     });
 }
