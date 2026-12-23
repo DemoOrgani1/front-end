@@ -61,7 +61,7 @@
       chai.request(appWith(membership, LOGGED_IN, SESSION)).get("/membership?customerId=someone-else").end(function (err, res) {
         expect(res).to.have.status(200);
         expect(res.body).to.deep.equal(STATUS);
-        expect(getStub.firstCall.args[0].uri).to.equal("http://orders/memberships/cust-1");
+        expect(getStub.firstCall.args[0].uri).to.equal("http://orders/memberships/cust-1?currency=USD");
         done();
       });
     });
@@ -70,7 +70,7 @@
       chai.request(appWith(membership, LOGGED_IN, SESSION)).post("/membership").send({customerId: "someone-else"})
         .end(function (err, res) {
           expect(res).to.have.status(200);
-          expect(putStub.firstCall.args[0].uri).to.equal("http://orders/memberships/cust-1");
+          expect(putStub.firstCall.args[0].uri).to.equal("http://orders/memberships/cust-1?currency=USD");
           done();
         });
     });
@@ -78,7 +78,7 @@
     it("DELETE cancels for the session customer", function(done) {
       chai.request(appWith(membership, LOGGED_IN, SESSION)).delete("/membership").end(function (err, res) {
         expect(res).to.have.status(200);
-        expect(delStub.firstCall.args[0].uri).to.equal("http://orders/memberships/cust-1");
+        expect(delStub.firstCall.args[0].uri).to.equal("http://orders/memberships/cust-1?currency=USD");
         done();
       });
     });
@@ -113,7 +113,8 @@
           expect(res.body).to.deep.equal(PRICING);
           var options = postStub.firstCall.args[0];
           expect(options.uri).to.equal("http://orders/pricing/quote");
-          expect(options.body).to.deep.equal({customerId: "cust-1", items: "http://carts/carts/cust-1/items", coupon: "save10"});
+          expect(options.body).to.deep.equal({customerId: "cust-1", items: "http://carts/carts/cust-1/items", coupon: "save10",
+                                              currency: "USD"});
           done();
         });
     });
@@ -122,7 +123,7 @@
       chai.request(appWith(coupons, {}, {id: "sess-1"})).post("/pricing/quote").send({})
         .end(function (err, res) {
           expect(res).to.have.status(200);
-          expect(postStub.firstCall.args[0].body).to.deep.equal({items: "http://carts/carts/sess-1/items"});
+          expect(postStub.firstCall.args[0].body).to.deep.equal({items: "http://carts/carts/sess-1/items", currency: "USD"});
           done();
         });
     });

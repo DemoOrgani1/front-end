@@ -4,6 +4,7 @@
   var express   = require("express")
     , request   = require("request")
     , endpoints = require("../endpoints")
+    , helpers   = require("../../helpers")
     , app       = express()
 
   /* Premium membership for the logged-in customer only.
@@ -20,7 +21,9 @@
       if (!req.cookies.logged_in || !req.session.customerId) {
         return res.status(401).json({message: "You must be logged in to manage Premium membership."});
       }
-      handler(req, res, next, endpoints.ordersUrl + "/memberships/" + encodeURIComponent(req.session.customerId));
+      // Savings are reported in the shopper's currency.
+      handler(req, res, next, endpoints.ordersUrl + "/memberships/" + encodeURIComponent(req.session.customerId)
+        + "?currency=" + helpers.currencyOf(req));
     };
   }
 

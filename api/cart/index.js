@@ -6,6 +6,7 @@
     , request   = require("request")
     , helpers   = require("../../helpers")
     , endpoints = require("../endpoints")
+    , stock     = require("./stock")
     , app       = express()
 
   // List items in cart for current logged in user.
@@ -62,66 +63,10 @@
   });
 
   /* ---- Stock ----
-   * The catalogue's `count` is the stock. These checks stop shoppers putting more in the basket than is in
-   * stock; checkout re-checks for real (orders reserves the stock all-or-nothing), since stock can change
-   * between adding and ordering. */
-
-  // A refusal the shopper should see: {status, message} travels through the waterfall's error slot.
-  function refusal(status, message) {
-    return {refusal: true, status: status, message: message};
-  }
-
-  // null when `wanted` is fine; otherwise the message. Unknown stock (no count) is left to checkout.
-  function stockProblem(item, wanted) {
-    if (typeof item.count !== "number") {
-      return null;
-    }
-    if (item.count <= 0) {
-      return item.name + " is out of stock.";
-    }
-    if (wanted > item.count) {
-      return "Only " + item.count + " of " + item.name + " left.";
-    }
-    return null;
-  }
-
-  function fetchCatalogueItem(id, callback) {
-    request.get(endpoints.catalogueUrl + "/catalogue/" + encodeURIComponent(id.toString()), function (error, response, body) {
-      if (error) {
-        return callback(error);
-      }
-      var item;
-      try {
-        item = JSON.parse(body);
-      } catch (e) {
-        item = null;
-      }
-      if (response.statusCode !== 200 || !item || !item.id) {
-        return callback(refusal(404, "This sock is no longer available."));
-      }
-      callback(null, item);
-    });
-  }
-
-  // How many of this sock are already in the basket (0 if none or the cart can't be read).
-  function quantityInCart(custId, itemId, callback) {
-    request.get(endpoints.cartsUrl + "/" + custId + "/items", function (error, response, body) {
-      var quantity = 0;
-      if (!error && response && response.statusCode === 200) {
-        try {
-          var items = JSON.parse(body);
-          for (var i = 0; i < items.length; i++) {
-            if (items[i] && items[i].itemId === itemId) {
-              quantity += items[i].quantity || 0;
-            }
-          }
-        } catch (e) {
-          quantity = 0;
-        }
-      }
-      callback(quantity);
-    });
-  }
+   * The stock checks live in ./stock.js, shared with the wishlist's "move to cart". */
+  var refusal            = stock.refusal
+    , stockProblem       = stock.stockProblem
+    , fetchCatalogueItem = stock.fetchCatalogueItem
 
   function finish(res, next, expectedStatus) {
     return function (err, statusCode) {
@@ -149,35 +94,7 @@
 
     var custId = helpers.getCustomerId(req, app.get("env"));
 
-    async.waterfall([
-        function (callback) {
-          fetchCatalogueItem(req.body.id, callback);
-        },
-        function (item, callback) {
-          quantityInCart(custId, item.id, function (inCart) {
-            var problem = stockProblem(item, inCart + 1);
-            if (problem) {
-              return callback(refusal(409, problem));
-            }
-            callback(null, item);
-          });
-        },
-        function (item, callback) {
-          var options = {
-            uri: endpoints.cartsUrl + "/" + custId + "/items",
-            json: true,
-            body: {itemId: item.id, unitPrice: item.price}
-          };
-          console.log("POST to carts: " + options.uri + " body: " + JSON.stringify(options.body));
-          request.post(options, function (error, response, body) {
-            if (error) {
-              callback(error)
-                return;
-            }
-            callback(null, response.statusCode);
-          });
-        }
-    ], finish(res, next, 201));
+    stock.addOneToCart(custId, req.body.id, finish(res, next, 201));
   });
 
 // Update cart item

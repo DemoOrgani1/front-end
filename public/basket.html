@@ -247,6 +247,10 @@
                                 <td>Discount (<span id="orderDiscountCode"></span>)</td>
                                 <th id="orderDiscount">-$0.00</th>
                             </tr>
+                            <tr id="orderPointsRow" style="display: none;">
+                                <td>Loyalty points (<span id="orderPointsUsed"></span>)</td>
+                                <th id="orderPointsDiscount" class="text-success">-$0.00</th>
+                            </tr>
                             <tr>
                                 <td>Shipping and handling</td>
                                 <th id="orderShipping">$0.00</th>
@@ -266,8 +270,24 @@
                         Estimate only: prices, discounts and shipping could not be confirmed right now.
                         Your final total is worked out when you place the order.</p>
                     <p id="orderSavings" class="text-success" style="display: none;"></p>
+                    <p id="pointsEarn" class="text-muted" style="display: none;"></p>
                     <div id="premiumPrompt" class="alert alert-info" style="display: none;"></div>
 
+                </div>
+
+                <div class="box" id="loyaltyBox" style="display: none;">
+                    <div class="box-header">
+                        <h4>Loyalty points</h4>
+                    </div>
+                    <p id="pointsBalance" class="text-muted"></p>
+                    <div class="checkbox">
+                        <label>
+                            <input type="checkbox" id="usePoints" onchange="toggleUsePoints(this.checked)">
+                            Use my points on this order
+                        </label>
+                    </div>
+                    <p class="text-muted small">100 points take $1 off your items. You earn 1 point for every $1 you
+                        pay for items.</p>
                 </div>
 
 
@@ -359,17 +379,19 @@ _________________________________________________________ -->
      * The applied coupon is kept in sessionStorage (client.js getAppliedCoupon) and sent with the order;
      * it is re-checked on every load and dropped if it no longer fits the basket. If pricing can't be
      * fetched, the summary falls back to the browser's own sum (non-member, no coupon). */
-    var SHIPPING = 4.99;
+    var SHIPPING = convertPrice(4.99); // in the shopper's currency, as orders charges it
     var basketSubtotal = 0;
     var pricing = null;
     var pricingRefreshTimer = null;
     var pricingRequestSeq = 0;
 
+    // Amounts from orders' pricing are in pricing.currency; the fallback estimate is in the shopper's currency.
     function asMoney(value) {
-        return '$' + value.toFixed(2);
+        return formatMoney(value, pricing && pricing.currency ? pricing.currency : currentCurrency());
     }
 
     function renderOrderSummary() {
+        $('#orderTax').text(asMoney(0));
         if (!pricing) {
             // Fallback when orders could not price the basket: the browser's own sum, clearly marked as an
             // estimate (it can't know about Premium, coupons or invalid lines).
@@ -382,6 +404,10 @@ _________________________________________________________ -->
             $('#pricingEstimate').show();
             $('#orderSavings').hide();
             $('#premiumPrompt').hide();
+            $('#orderPointsRow').hide();
+            $('#pointsEarn').hide();
+            $('#loyaltyBox').hide();
+            setPointsToUse(0); // never spend points the shopper wasn't shown
             return;
         }
         $('#pricingEstimate').hide();
@@ -409,7 +435,49 @@ _________________________________________________________ -->
         } else {
             $('#orderSavings').hide();
         }
+        renderPoints();
         renderPremiumPrompt();
+    }
+
+    /* ---- Loyalty points: spent last on the items (never shipping), 100 points = $1; earn 1 per $1 paid. ---- */
+    var MAX_POINTS = 1000000000; // "as many as I have": orders caps it at the balance and the items
+    var wantPoints = getPointsToUse() > 0;
+
+    function renderPoints() {
+        if (pricing.pointsRedeemed > 0) {
+            $('#orderPointsUsed').text(pricing.pointsRedeemed + ' pts');
+            $('#orderPointsDiscount').text('-' + asMoney(pricing.pointsDiscount));
+            $('#orderPointsRow').show();
+        } else {
+            $('#orderPointsRow').hide();
+        }
+        if (!$.cookie('logged_in')) {
+            $('#pointsEarn').hide();
+            $('#loyaltyBox').hide();
+            return;
+        }
+        if (pricing.pointsEarned > 0) {
+            $('#pointsEarn').text("You'll earn " + pricing.pointsEarned + ' loyalty points with this order.').show();
+        } else {
+            $('#pointsEarn').hide();
+        }
+        var balance = pricing.pointsBalance || 0;
+        var worth = Math.max(0, balance) / 100 * (pricing.exchangeRate || 1);
+        if (balance < 0) {
+            $('#pointsBalance').text('Your balance is ' + balance + ' points (points from a cancelled order were '
+                + 'taken back). Earn more to use points again.');
+        } else {
+            $('#pointsBalance').text('You have ' + balance + ' points, worth ' + asMoney(worth) + '.');
+        }
+        $('#usePoints').prop('checked', wantPoints && balance > 0).prop('disabled', balance <= 0);
+        $('#loyaltyBox').show();
+        // Checkout sends exactly what was priced here; orders re-checks the balance when the order is placed.
+        setPointsToUse(wantPoints ? (pricing.pointsRedeemed || 0) : 0);
+    }
+
+    function toggleUsePoints(checked) {
+        wantPoints = checked;
+        refreshPricing();
     }
 
     // Non-members see what Premium would save on this basket (10% of the subtotal plus shipping).
@@ -452,7 +520,7 @@ _________________________________________________________ -->
             type: "POST",
             contentType: "application/json; charset=utf-8",
             dataType: "json",
-            data: JSON.stringify(coupon ? {coupon: coupon} : {}),
+            data: JSON.stringify(checkoutBody(coupon, wantPoints && $.cookie('logged_in') ? MAX_POINTS : 0)),
             success: onSuccess,
             error: function (jqXHR) {
                 var body = jqXHR.responseJSON || {};
@@ -603,9 +671,9 @@ _________________________________________________________ -->
                                                 <td id="' + element.itemId + '">\
                                                     <input type="number" min="1" value="' + element.quantity + '" class="form-control">\
                                                 </td>\
-                                                <td>$' + data.price.toFixed(2) + '</td>\
-                                                <td>$0.00</td>\
-                                                <td>$' + (element.quantity * data.price).toFixed(2) + '</td>\
+                                                <td>' + formatUsd(data.price) + '</td>\
+                                                <td>' + formatMoney(0) + '</td>\
+                                                <td>' + formatMoney(element.quantity * convertPrice(data.price)) + '</td>\
                                                 <td>\
                                                     <a href="#" onclick="deleteFromCart(\'' + data.id + '\')"><i class="fa fa-trash-o"></i></a>\
                                                 </td>\
@@ -616,7 +684,8 @@ _________________________________________________________ -->
                                     data.count <= 0 ? 'Out of stock: please remove it to check out.'
                                         : 'Only ' + data.count + ' left: please reduce the quantity.');
                             }
-                            cartTotal = cartTotal + element.quantity * data.price;
+                            // In the shopper's currency, line by line from converted unit prices, like orders.
+                            cartTotal = Math.round(cartTotal * 100 + element.quantity * Math.round(convertPrice(data.price) * 100)) / 100;
                             console.log("Cur total: " + cartTotal);
                             numItemsInCart = numItemsInCart + element.quantity;
                         }).always(function () {
@@ -646,7 +715,7 @@ _________________________________________________________ -->
                                 });
                             }
                             $('#numItemsInCart').text('You currently have ' + numItemsInCart + ' item(s) in your cart.');
-                            $('#cartTotal').text('$' + cartTotal.toFixed(2));
+                            $('#cartTotal').text(formatMoney(cartTotal));
                             basketSubtotal = cartTotal;
                             renderOrderSummary();
                             schedulePricingRefresh();
@@ -710,7 +779,7 @@ _________________________________________________________ -->
                                     </a>\
                                     <div class="text">\
                                         <h3><a href="detail.html?id=' + element.id + '">' + element.name + '</a></h3>\
-                                        <p class="price">$' + element.price + '</p>\
+                                        <p class="price">' + formatUsd(element.price) + '</p>\
                                     </div>\
                                 </div>\
                             </div>'

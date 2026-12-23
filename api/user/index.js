@@ -1,7 +1,7 @@
 (function() {
     'use strict';
 
-    var async = require("async"), express = require("express"), request = require("request"), endpoints = require("../endpoints"), helpers = require("../../helpers"), app = express(), cookie_name = "logged_in"
+    var async = require("async"), express = require("express"), request = require("request"), endpoints = require("../endpoints"), helpers = require("../../helpers"), app = express(), cookie_name = "logged_in", currency = require("../currency")
 
 
     app.get("/customers/:id", function(req, res, next) {
@@ -298,6 +298,12 @@
                             //return;
                         }
                         console.log('Carts merged.');
+                        callback(null, custId);
+                    });
+                },
+                function(custId, callback) {
+                    // The account's remembered currency (or this browser's choice, saved to the account).
+                    currency.syncAfterLogin(req, res, custId, function() {
                         callback(null, custId);
                     });
                 }

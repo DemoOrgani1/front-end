@@ -4,6 +4,7 @@
   var express   = require("express")
     , request   = require("request")
     , endpoints = require("../endpoints")
+    , helpers   = require("../../helpers")
     , app       = express()
 
   var MAX_CODE_LENGTH = 64;
@@ -60,7 +61,8 @@
       body: {
         code: code,
         customerId: customerId,
-        items: endpoints.cartsUrl + "/" + customerId + "/items"
+        items: endpoints.cartsUrl + "/" + customerId + "/items",
+        currency: helpers.currencyOf(req)
       }
     };
     var forward = forwardQuote(res, "Could not check the coupon right now. Please try again.");
@@ -73,12 +75,14 @@
   });
 
   /* Prices the basket exactly as checkout will: Premium 10% and free shipping for members,
-   * then the optional coupon. Logged-out shoppers are priced as non-members on their session
-   * cart and cannot use a coupon.
+   * then the optional coupon, then any loyalty points. Logged-out shoppers are priced as
+   * non-members on their session cart and cannot use a coupon or points.
    *
-   * Body: {"coupon": "SAVE10"}   (optional)
+   * Body: {"coupon": "SAVE10", "points": 500}   (both optional; points = at most this many)
    * 200:  {subtotal, premium, memberDiscount, couponCode, couponType, couponValue, discount,
-   *        shipping, shippingDiscount, total, savings}
+   *        shipping, shippingDiscount, total, savings,
+   *        pointsBalance, pointsRedeemed, pointsDiscount, pointsEarned}
+   * 400:  points that aren't a whole number from 0 up
    * 406:  {message} when the coupon cannot be used
    */
   app.post("/pricing/quote", function (req, res, next) {
@@ -86,6 +90,13 @@
     var coupon = req.body && typeof req.body.coupon === "string" ? req.body.coupon.trim() : "";
     if (coupon && !customerId) {
       return res.status(401).json({message: "You must be logged in to use a coupon."});
+    }
+    var points = helpers.pointsFrom(req.body);
+    if (points === null) {
+      return res.status(400).json({message: "Please enter a whole number of points."});
+    }
+    if (points > 0 && !customerId) {
+      return res.status(401).json({message: "You must be logged in to use your points."});
     }
     if (coupon.length > MAX_CODE_LENGTH) {
       return res.status(400).json({message: "Please enter a valid coupon code."});
@@ -95,12 +106,16 @@
       return res.status(400).json({message: "No basket."});
     }
 
-    var body = {items: endpoints.cartsUrl + "/" + cartId + "/items"};
+    // Priced in the shopper's currency (from the session/cookie, never a rate from the browser).
+    var body = {items: endpoints.cartsUrl + "/" + cartId + "/items", currency: helpers.currencyOf(req)};
     if (customerId) {
       body.customerId = customerId;
     }
     if (coupon) {
       body.coupon = coupon;
+    }
+    if (points > 0) {
+      body.points = points;
     }
     var forward = forwardQuote(res, "Could not price the basket right now. Please try again.");
     request.post({uri: endpoints.ordersUrl + "/pricing/quote", json: true, body: body}, function (error, response, resBody) {

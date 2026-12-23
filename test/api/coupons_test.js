@@ -73,7 +73,8 @@
             expect(res.body).to.deep.equal(quote);
             var options = postStub.firstCall.args[0];
             expect(options.uri).to.equal("http://orders/coupons/quote");
-            expect(options.body).to.deep.equal({code: "save10", customerId: "cust-1", items: "http://carts/carts/cust-1/items"});
+            expect(options.body).to.deep.equal({code: "save10", customerId: "cust-1", items: "http://carts/carts/cust-1/items",
+                                                currency: "USD"});
             done();
           });
       });

@@ -11,9 +11,13 @@ var request      = require("request")
   , cart         = require("./api/cart")
   , catalogue    = require("./api/catalogue")
   , coupons      = require("./api/coupons")
+  , currency     = require("./api/currency")
   , membership   = require("./api/membership")
+  , loyalty      = require("./api/loyalty")
   , orders       = require("./api/orders")
+  , staff        = require("./api/staff")
   , user         = require("./api/user")
+  , wishlist     = require("./api/wishlist")
   , metrics      = require("./api/metrics")
   , app          = express()
 
@@ -50,9 +54,13 @@ process.argv.forEach(function (val, index, array) {
 app.use(cart);
 app.use(catalogue);
 app.use(coupons);
+app.use(currency);
 app.use(membership);
+app.use(loyalty);
 app.use(orders);
+app.use(staff);
 app.use(user);
+app.use(wishlist);
 
 app.use(helpers.errorHandler);
 

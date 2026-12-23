@@ -160,6 +160,18 @@
         });
     });
 
+    it("passes the refund outcome back to the shopper", function(done) {
+      ordersReplies(200, {id: ORDER, status: "CANCELLED", stockRestored: true, refundStatus: "REFUNDED",
+                          refundAmount: 18, refundedAt: "2026-12-22T10:00:00.000+0000"});
+      chai.request(appWith(orders, LOGGED_IN, SESSION)).post("/orders/" + ORDER + "/cancel").send({})
+        .end(function (err, res) {
+          expect(res).to.have.status(200);
+          expect(res.body.refundStatus).to.equal("REFUNDED");
+          expect(res.body.refundAmount).to.equal(18);
+          done();
+        });
+    });
+
     it("passes on why an order can't be cancelled", function(done) {
       ordersReplies(409, {message: "This order has already shipped and can't be cancelled.", exception: "x.Y"});
       chai.request(appWith(orders, LOGGED_IN, SESSION)).post("/orders/" + ORDER + "/cancel").send({}).end(function (err, res) {

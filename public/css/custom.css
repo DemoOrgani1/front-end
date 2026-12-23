@@ -1,1 +1,67 @@
 /** Your theme modifications here **/
+
+/* Order progress on customer-order.html: Pending -> Confirmed -> Shipped -> Delivered. */
+.order-tracker {
+    display: table;
+    table-layout: fixed;
+    width: 100%;
+    margin: 10px 0 20px;
+    padding: 0;
+    list-style: none;
+}
+
+.order-tracker .order-step {
+    display: table-cell;
+    position: relative;
+    padding-top: 22px;
+    text-align: center;
+    color: #999;
+}
+
+/* the dot */
+.order-tracker .order-step:before {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 50%;
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    border-radius: 50%;
+    background: #ddd;
+    z-index: 1;
+}
+
+/* the line to the previous step */
+.order-tracker .order-step + .order-step:after {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: -50%;
+    width: 100%;
+    height: 2px;
+    background: #ddd;
+}
+
+.order-tracker .order-step.reached {
+    color: #333;
+}
+
+.order-tracker .order-step.reached:before,
+.order-tracker .order-step.reached:after {
+    background: #4993e4; /* the blue theme's primary colour */
+}
+
+.order-tracker .order-step.current .order-step-name {
+    font-weight: bold;
+}
+
+.order-tracker .order-step-name,
+.order-tracker .order-step-date {
+    display: block;
+}
+
+.order-tracker .order-step-date {
+    font-size: 12px;
+    min-height: 17px;
+}

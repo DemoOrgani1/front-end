@@ -42,17 +42,17 @@
     }
 
     it("returns the shopper's own order as JSON, fetched without the query string", function(done) {
-      ordersReplies(200, JSON.stringify({id: ORDER, customerId: "cust-1", status: "PLACED"}));
+      ordersReplies(200, JSON.stringify({id: ORDER, customerId: "cust-1", status: "CONFIRMED"}));
       chai.request(appWith(LOGGED_IN, SESSION)).get("/orders/" + ORDER + "?x=1").end(function(err, res) {
         expect(res).to.have.status(200);
-        expect(res.body.status).to.equal("PLACED");
+        expect(res.body.status).to.equal("CONFIRMED");
         expect(getStub.firstCall.args[0]).to.equal("http://orders/orders/" + ORDER);
         done();
       });
     });
 
     it("hides another customer's order (404, same as a missing one)", function(done) {
-      ordersReplies(200, JSON.stringify({id: ORDER, customerId: "someone-else", status: "PLACED",
+      ordersReplies(200, JSON.stringify({id: ORDER, customerId: "someone-else", status: "CONFIRMED",
                                          address: {street: "secret"}}));
       chai.request(appWith(LOGGED_IN, SESSION)).get("/orders/" + ORDER).end(function(err, res) {
         expect(res).to.have.status(404);

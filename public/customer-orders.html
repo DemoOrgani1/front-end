@@ -75,10 +75,10 @@ _________________________________________________________ -->
                                 <a href="customer-orders.html"><i
                                         class="fa fa-list"></i> My orders</a>
                             </li>
-                            <!--<li>-->
-                            <!--<a href="customer-wishlist.html"><i-->
-                            <!--class="fa fa-heart"></i> My wishlist</a>-->
-                            <!--</li>-->
+                            <li>
+                                <a href="customer-wishlist.html"><i
+                                        class="fa fa-heart"></i> My wishlist</a>
+                            </li>
                             <!--<li>-->
                             <!--<a href="customer-account.html"><i-->
                             <!--class="fa fa-user"></i> My account</a>-->
@@ -108,6 +108,25 @@ _________________________________________________________ -->
                                 onclick="changePremium(false)">Cancel Premium</button>
                     </p>
                     <div id="premiumMessage" class="text-danger"></div>
+                </div>
+
+                <div class="box" id="loyalty" style="display: none;">
+                    <h2>Loyalty points</h2>
+                    <p class="lead" id="loyaltyBalance"></p>
+                    <p class="text-muted">You earn 1 point for every $1 you pay for items, and 100 points take $1 off
+                        a future order: tick "Use my points" in your basket. Points from a cancelled order are taken
+                        back, and points spent on it are returned.</p>
+                    <table class="table table-condensed" id="loyaltyRecentTable" style="display: none;">
+                        <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Order</th>
+                            <th>What happened</th>
+                            <th class="text-right">Points</th>
+                        </tr>
+                        </thead>
+                        <tbody id="loyaltyRecent"></tbody>
+                    </table>
                 </div>
 
                 <div class="box">
@@ -184,7 +203,7 @@ _________________________________________________________ -->
         if (status.premium) {
             $('#premiumStatus').text('You are a Premium member: 10% off every purchase and free shipping.');
             var since = status.joinedAt ? ' Member since ' + new Date(status.joinedAt).toLocaleDateString() + '.' : '';
-            $('#premiumDetails').text("You've saved $" + (status.premiumSavings || 0).toFixed(2) + ' with Premium on ' +
+            $('#premiumDetails').text("You've saved " + formatMoney(status.premiumSavings || 0, status.currency || 'USD') + ' with Premium on ' +
                 status.memberOrders + ' order' + (status.memberOrders === 1 ? '' : 's') + '.' + since);
             $('#premiumJoin').hide();
             $('#premiumCancel').show();
@@ -215,14 +234,40 @@ _________________________________________________________ -->
         });
     }
 
+    /* ---- Loyalty points panel (everything inserted as text; labels from loyaltyMovement in client.js) ---- */
+    function renderLoyalty(status) {
+        if (status.balance < 0) {
+            $('#loyaltyBalance').text('Your balance is ' + status.balance + ' points: points from a cancelled order '
+                + 'were taken back after they were spent. New orders will bring it back up.');
+        } else {
+            $('#loyaltyBalance').text('You have ' + status.balance + ' points, worth '
+                + formatMoney(status.balanceValue || 0, status.currency || 'USD') + '.');
+        }
+        var rows = $('#loyaltyRecent').empty();
+        $.each(status.recent || [], function (index, movement) {
+            var points = movement.points > 0 ? '+' + movement.points : String(movement.points);
+            var shown = loyaltyMovement(movement);
+            rows.append($('<tr>')
+                .append($('<td>').text(movement.date ? new Date(movement.date).toLocaleDateString() : ''))
+                .append($('<td>').append($('<a>').attr('href', 'customer-order.html?order=/orders/'
+                    + encodeURIComponent(shown.orderId)).text('#' + shown.orderId)))
+                .append($('<td>').text(shown.label))
+                .append($('<td class="text-right">').text(points)));
+        });
+        $('#loyaltyRecentTable').toggle((status.recent || []).length > 0);
+        $('#loyalty').show();
+    }
+
     $(document).ready(function () {
         loadMembership(renderPremium);
+        $.getJSON('loyalty').done(renderLoyalty); // hidden if it can't be loaded
 
         $.getJSON('/orders', {}, function (data) {
                     $.each(data, function (index, element) {
                         var selfRef = element._links.self.href;
                         var split = selfRef.split("/");
                         var id = split[split.length - 1];
+                        var status = orderListLabel(element);
                         var saving = '';
                         var saved = (element.memberDiscount || 0) + (element.discount || 0) + (element.shippingDiscount || 0);
                         if (saved > 0) {
@@ -233,21 +278,36 @@ _________________________________________________________ -->
                             if (element.couponCode && element.discount > 0) {
                                 how.push($('<span>').text(element.couponCode).html());
                             }
-                            saving = '<br><small class="text-success">Saved $' + saved.toFixed(2) +
+                            saving = '<br><small class="text-success">Saved ' +
+                                formatMoney(Math.round(saved * 100) / 100, orderCurrency(element)) +
                                 (how.length ? ' (' + how.join(' + ') + ')' : '') + '</small>';
                         }
                         $('#tableOrders').append('\
                     <tr>\
                         <th># ' + id + '</th>\
                         <td>' + element.date.split(".")[0].replace("T", " ") + '</td>\
-                        <td>$ ' + (element.total).toFixed(2) + saving + '</td>\
+                        <td class="order-total" data-currency="' + orderCurrency(element) + '">' +
+                            formatMoney(element.total, orderCurrency(element)) + saving + '</td>\
                         <td>\
-                            <span class="label ' + orderStatusLabel(element.status).css + '">' + orderStatusLabel(element.status).text + '</span>\
+                            <span class="label ' + status.css + '">' + $('<span>').text(status.text).html() + '</span>\
                         </td>\
                         <td>\
                             <a href="customer-order.html?order=' + selfRef.replace(/http:\/\/(.*)\/orders/, "/orders") + '" class="btn btn-primary btn-sm">View</a>\
                         </td>\
                     </tr>');
+                        // A delivered order that has had a return: show where its latest return stands (as text).
+                        if (element.status === 'DELIVERED' && element.returnSeq > 0 && /^[0-9a-f]{24}$/.test(id)) {
+                            var statusCell = $('#tableOrders').children().last().find('td').eq(2);
+                            $.getJSON('/orders/' + id + '/returns').done(function (summary) {
+                                var latest = (summary.returns || [])[0];
+                                if (latest) {
+                                    var returnLabel = returnStatusLabel(latest.status);
+                                    statusCell.append(document.createTextNode(' '))
+                                        .append($('<span class="label">').addClass(returnLabel.css)
+                                            .text('Return: ' + returnLabel.text));
+                                }
+                            });
+                        }
                     });
                 }
         )
