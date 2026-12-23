@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="robots" content="noindex,nofollow">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>WeaveSocks staff: returns</title>
+
+    <link href="css/font-awesome.css" rel="stylesheet">
+    <link href="css/bootstrap.min.css" rel="stylesheet">
+    <link href="css/style.blue.css" rel="stylesheet" id="theme-stylesheet">
+    <link href="css/custom.css" rel="stylesheet">
+    <link rel="shortcut icon" href="favicon.png">
+</head>
+
+<body>
+<div id="all">
+    <div id="content">
+        <div class="container">
+            <div class="col-md-12">
+                <div class="box">
+                    <h1>Returns waiting to arrive</h1>
+                    <p class="text-muted">Staff only. When a parcel arrives, tick any socks that came back damaged
+                        (they are not put back into stock) and press <strong>Received</strong>: the refund is paid
+                        or the replacement is sent.</p>
+                    <div id="user-message"></div>
+
+                    <form id="staffLogin" style="display: none;" onsubmit="staffLogin(); return false;">
+                        <div class="form-group">
+                            <label for="staffPassword">Staff password</label>
+                            <input type="password" id="staffPassword" class="form-control" autocomplete="current-password"
+                                   maxlength="200" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="staffLoginButton">Sign in</button>
+                    </form>
+
+                    <p id="staffOff" class="text-muted" style="display: none;">Staff access is not set up on this shop
+                        (STAFF_PASSWORD is not set).</p>
+
+                    <div id="staffArea" style="display: none;">
+                        <p>
+                            <button type="button" class="btn btn-default btn-sm" onclick="loadStaffReturns()">
+                                <i class="fa fa-refresh"></i> Refresh</button>
+                            <button type="button" class="btn btn-default btn-sm" onclick="staffLogout()">Sign out</button>
+                        </p>
+                        <p id="noReturns" class="text-muted" style="display: none;">No returns are waiting to arrive.</p>
+                        <div id="staffReturns"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="js/jquery-1.11.0.min.js"></script>
+<script src="js/bootstrap.min.js"></script>
+<script src="js/jquery.cookie.js"></script>
+<script src="js/client.js"></script>
+<script>
+    /* Everything from the server is inserted as text (.text(), .attr()), never as HTML. */
+
+    function shortDate(value) {
+        return value ? String(value).split('.')[0].replace('T', ' ') : '';
+    }
+
+    function postJson(url, body, done, fail) {
+        $.ajax({url: url, type: 'POST', contentType: 'application/json; charset=utf-8', dataType: 'json',
+            data: JSON.stringify(body || {}), success: done, error: fail});
+    }
+
+    function showSignedIn(staff) {
+        $('#staffLogin').toggle(!staff);
+        $('#staffArea').toggle(staff);
+        if (staff) {
+            loadStaffReturns();
+        }
+    }
+
+    function staffLogin() {
+        $('#staffLoginButton').prop('disabled', true);
+        postJson('/staff/login', {password: $('#staffPassword').val()}, function () {
+            $('#staffLoginButton').prop('disabled', false);
+            $('#staffPassword').val('');
+            $('#user-message').empty();
+            showSignedIn(true);
+        }, function (jqXHR) {
+            $('#staffLoginButton').prop('disabled', false);
+            showUserMessage(messageFrom(jqXHR, 'Could not sign in right now. Please try again.'));
+        });
+    }
+
+    function staffLogout() {
+        postJson('/staff/logout', {}, function () { showSignedIn(false); }, function () { showSignedIn(false); });
+    }
+
+    function returnCard(ret) {
+        var card = $('<div class="well well-sm">').attr('data-return-id', ret.id);
+        var label = returnStatusLabel(ret.status);
+        card.append($('<p>')
+            .append($('<strong>').text(returnTitle(ret) + ' '))
+            .append($('<span class="label">').addClass(label.css).text(label.text))
+            .append($('<small class="text-muted">').text(' requested ' + shortDate(ret.requestedAt))));
+        card.append($('<p>')
+            .append(document.createTextNode('Return '))
+            .append($('<code>').text(ret.id))
+            .append(document.createTextNode(' \u00b7 order '))
+            .append($('<code>').text(ret.orderId))
+            .append(document.createTextNode(' \u00b7 customer '))
+            .append($('<code>').text(ret.customerId)));
+        if (ret.reason) {
+            card.append($('<p>').append($('<em>').text('\u201c' + ret.reason + '\u201d')));
+        }
+        var lines = $('<ul class="list-unstyled">');
+        $.each(ret.lines || [], function (i, line) {
+            var box = $('<input type="checkbox" class="damaged">').attr('value', line.itemId);
+            var name = $('<span>').text(line.itemId);
+            $.getJSON('/catalogue/' + encodeURIComponent(line.itemId), function (sock) {
+                if (sock && sock.name) {
+                    name.text(sock.name);
+                }
+            });
+            lines.append($('<li>').append($('<label>').append(box)
+                .append(document.createTextNode(' ' + line.quantity + ' \u00d7 ')).append(name)
+                .append(document.createTextNode(' (damaged)'))));
+        });
+        card.append(lines);
+        var button = $('<button type="button" class="btn btn-primary btn-sm">').text('Received');
+        button.on('click', function () { receive(ret, card, button); });
+        card.append(button);
+        return card;
+    }
+
+    function loadStaffReturns() {
+        $.getJSON('/staff/returns').done(function (returns) {
+            var list = $('#staffReturns').empty();
+            $.each(returns, function (i, ret) { list.append(returnCard(ret)); });
+            $('#noReturns').toggle(returns.length === 0);
+        }).fail(function (jqXHR) {
+            if (jqXHR.status === 401) {
+                showSignedIn(false);
+                return;
+            }
+            showUserMessage(messageFrom(jqXHR, 'Could not load the returns right now. Please try again.'));
+        });
+    }
+
+    function receive(ret, card, button) {
+        var damaged = card.find('input.damaged:checked').map(function () { return $(this).val(); }).get();
+        var question = 'Mark ' + ret.id + ' received?' + (damaged.length ? ' Damaged socks are not restocked.' : '') +
+            (ret.type === 'REPLACEMENT' ? ' The replacement will be sent.' : ' The refund will be paid.');
+        if (!window.confirm(question)) {
+            return;
+        }
+        button.prop('disabled', true);
+        postJson('/staff/returns/' + encodeURIComponent(ret.id) + '/receive', {damaged: damaged}, function (result) {
+            showUserMessage(ret.id + ': ' + returnNote(result), 'success');
+            card.remove();
+            $('#noReturns').toggle($('#staffReturns').children().length === 0);
+        }, function (jqXHR) {
+            button.prop('disabled', false);
+            if (jqXHR.status === 401) {
+                showSignedIn(false);
+            }
+            showUserMessage(messageFrom(jqXHR, 'Could not mark the return received right now. Please try again.'));
+        });
+    }
+
+    $(document).ready(function () {
+        $.getJSON('/staff/session').done(function (session) {
+            if (!session.enabled) {
+                $('#staffOff').show();
+                return;
+            }
+            showSignedIn(session.staff);
+        });
+    });
+</script>
+</body>
+</html>

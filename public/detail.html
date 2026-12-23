@@ -84,7 +84,7 @@
 
                     </div>
                     <div class="col-sm-6">
-                        <div class="box">
+                        <div class="box stock-scope">
                             <h1 id="title" class="text-center"></h1>
                             <p class="goToDescription"><a href="#productDetails"
                                                           class="scroll-to">Scroll
@@ -92,14 +92,24 @@
                                 sizing</a>
                             </p>
                             <p id="price" class="price"></p>
+                            <p id="premiumPrice" class="premium-price text-center"></p>
+                            <p id="stockStatus" class="stock-status text-center"></p>
 
+                            <div id="user-message"></div>
                             <p class="text-center buttons">
-                                <a id="buttonCart" class="btn btn-primary"><i
+                                <a id="buttonCart" class="btn btn-primary add-to-cart"><i
                                         class="fa fa-shopping-cart"></i> Add to
                                     cart</a>
-                                <a href="basket.html" class="btn btn-default"><i
+                                <a id="buttonWishlist" href="#" class="btn btn-default"><i
                                         class="fa fa-heart"></i> Add to wishlist</a>
                             </p>
+                            <form class="form-inline text-center buy-now-form" onsubmit="$('#buttonBuyNow').click(); return false;">
+                                <label for="buyNowQuantity">Quantity</label>
+                                <input id="buyNowQuantity" type="number" class="form-control input-sm" min="1"
+                                       step="1" value="1" style="width: 5em;">
+                                <a id="buttonBuyNow" href="#" class="btn btn-success buy-now"><i
+                                        class="fa fa-bolt"></i> Buy now</a>
+                            </form>
 
 
                         </div>
@@ -203,9 +213,22 @@ _________________________________________________________ -->
         $.getJSON('/catalogue/' + id, function (data) {
             $("#title").text(data.name);
             $("#breadcrumb").text(data.name);
-            $("#price").text("$" + data.price.toFixed(2));
+            $("#price").text(formatUsd(data.price));
+            $("#premiumPrice").attr("data-price", data.price);
+            showMemberPrices();
             $("#imageMain").attr("src", data.imageUrl[0]);
-            $("#buttonCart").attr("onClick", "addToCart(\'" + data.id + "\')");
+            $("#buttonCart").attr("onClick", "addToCart(\'" + data.id + "\'); return false;");
+            // Buys straight away, leaving the basket alone. Set as onClick (like Add to cart) so showStock can
+            // replace it for a sold-out sock.
+            $("#buttonBuyNow").attr("onClick", "return buyNow(\'" + data.id + "\', $('#buyNowQuantity').val());");
+            if (typeof data.count === "number" && data.count > 0) {
+                $("#buyNowQuantity").attr("max", data.count);
+            }
+            // Saving works even when sold out, so the shopper can come back for it.
+            $("#buttonWishlist").off("click").on("click", function () { return addToWishlist(data.id); });
+            // After the click handler is set, so a sold-out sock's button stays disabled.
+            $("#stockStatus").attr("data-stock", data.count);
+            showStock('#stockStatus');
             var thumbHtml = "";
             for (var i = 0; i < data.imageUrl.length; i++) {
                 thumbHtml = thumbHtml +
@@ -222,7 +245,7 @@ _________________________________________________________ -->
                 if (data != null) {
                     $.each(data, function (index, element) {
                         $('#products').append('<div class="col-md-3 col-sm-4">\
-                            <div class="product same-height">\
+                            <div class="product same-height stock-scope">\
                                     <div class="flip-container">\
                                         <div class="flipper">\
                                             <div class="front">\
@@ -242,15 +265,19 @@ _________________________________________________________ -->
                                     </a>\
                                     <div class="text">\
                                         <h3><a href="detail.html?id=' + element.id + '">' + element.name + '</a></h3>\
-                                        <p class="price">$' + element.price + '</p>\
+                                        <p class="price">' + formatUsd(element.price) + '</p>\
+                                        <p class="premium-price text-center" data-price="' + element.price + '"></p>\
+                                        <p class="stock-status text-center" data-stock="' + element.count + '"></p>\
                                         <p class="buttons">\
                                             <a href="detail.html?id=' + element.id + '" class="btn btn-default">View detail</a>\
-                                            <a href="#" onclick="addToCart(\'' + element.id + '\')" class="btn btn-primary"><i class="fa fa-shopping-cart"></i>Add to cart</a>\
+                                            <a href="#" onclick="addToCart(\'' + element.id + '\'); return false;" class="btn btn-primary add-to-cart"><i class="fa fa-shopping-cart"></i>Add to cart</a>\
                                         </p>\
                                     </div>\
                                 </div>\
                             </div>');
                     });
+                    showMemberPrices('#products');
+                    showStock('#products');
                 }
             });
         });

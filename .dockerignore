@@ -1,0 +1,7 @@
+# Dependencies are installed inside the image by `yarn install`; never copy the host's.
+node_modules
+coverage
+.git
+.code0
+.DS_Store
+npm-debug.log

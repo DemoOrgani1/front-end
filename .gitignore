@@ -5,3 +5,6 @@
 /coverage
 
 .idea
+
+# macOS Finder metadata
+.DS_Store

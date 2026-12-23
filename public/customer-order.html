@@ -104,6 +104,48 @@ _________________________________________________________ -->
 
                     <p class="lead">Order was placed on
                         <strong id="orderDate"></strong> and is currently <strong id="orderStatus"></strong>.</p>
+                    <ol id="orderTracker" class="order-tracker" style="display: none;" aria-label="Order progress"></ol>
+                    <div id="user-message"></div>
+                    <p id="cancelledNote" class="text-muted" style="display: none;"></p>
+                    <p id="cancelOrderBox" style="display: none;">
+                        <button type="button" class="btn btn-default" id="cancelOrderButton" onclick="cancelOrder()">
+                            <i class="fa fa-times"></i> Cancel order</button>
+                        <small class="text-muted">You can cancel while the order is confirmed, until it ships; its items go back into stock and
+                    what you paid for them is refunded (shipping is not refunded).</small>
+                    </p>
+                    <div id="returnsBox" style="display: none;">
+                        <h3>Returns</h3>
+                        <p id="returnWindowNote" class="text-muted"></p>
+                        <div id="returnList"></div>
+                        <form id="returnForm" style="display: none;" onsubmit="requestReturn(); return false;">
+                            <h4>Return or replace items</h4>
+                            <table class="table table-condensed">
+                                <thead>
+                                <tr>
+                                    <th>Sock</th>
+                                    <th>You can return</th>
+                                    <th>How many to return</th>
+                                </tr>
+                                </thead>
+                                <tbody id="returnLines"></tbody>
+                            </table>
+                            <div class="radio">
+                                <label><input type="radio" name="returnType" value="REFUND" checked>
+                                    Refund: what you paid for these socks is refunded once they arrive back (shipping
+                                    is not refunded).</label>
+                            </div>
+                            <div class="radio">
+                                <label><input type="radio" name="returnType" value="REPLACEMENT">
+                                    Replacement: the same socks are set aside now and sent once yours arrive back.</label>
+                            </div>
+                            <div class="form-group">
+                                <label for="returnReason">Reason (optional)</label>
+                                <textarea id="returnReason" class="form-control" rows="2" maxlength="500"></textarea>
+                            </div>
+                            <button type="submit" class="btn btn-primary" id="returnButton">
+                                <i class="fa fa-undo"></i> Request return</button>
+                        </form>
+                    </div>
                     <p class="text-muted">If you have any questions, please feel
                         free to <a href="#">contact us</a>, our
                         customer service center is working for you 24/7.</p>
@@ -130,6 +172,18 @@ _________________________________________________________ -->
                                 </th>
                                 <th id="orderSubtotal"></th>
                             </tr>
+                            <tr id="orderMemberRow" style="display: none;">
+                                <th colspan="5" class="text-right">Premium member discount (10%)</th>
+                                <th id="orderMemberDiscount" class="text-success"></th>
+                            </tr>
+                            <tr id="orderDiscountRow" style="display: none;">
+                                <th colspan="5" class="text-right">Discount (<span id="orderDiscountCode"></span>)</th>
+                                <th id="orderDiscount"></th>
+                            </tr>
+                            <tr id="orderPointsRow" style="display: none;">
+                                <th colspan="5" class="text-right">Loyalty points (<span id="orderPointsUsed"></span>)</th>
+                                <th id="orderPointsDiscount" class="text-success"></th>
+                            </tr>
                             <tr>
                                 <th colspan="5" class="text-right">Shipping and
                                     handling
@@ -139,6 +193,12 @@ _________________________________________________________ -->
                             <tr>
                                 <th colspan="5" class="text-right">Total</th>
                                 <th id="orderTotal"></th>
+                            </tr>
+                            <tr id="orderSavingsRow" style="display: none;">
+                                <td colspan="6" class="text-right text-success" id="orderSavings"></td>
+                            </tr>
+                            <tr id="orderPointsNoteRow" style="display: none;">
+                                <td colspan="6" class="text-right text-muted" id="orderPointsNote"></td>
                             </tr>
                             </tfoot>
                         </table>
@@ -199,23 +259,287 @@ _________________________________________________________ -->
 </script>
 
 <script>
+    /* ---- Status and cancellation ---- */
+    var currentOrderId = null;
+    var currentOrder = null;
+
+    function shortDate(value) {
+        return String(value).split('.')[0].replace('T', ' ');
+    }
+
+    /* Pending -> Confirmed -> Shipped -> Delivered, reached steps highlighted with their date. Text nodes only. */
+    function renderTracker(order) {
+        var tracker = $('#orderTracker').empty();
+        var steps = orderSteps(order);
+        if (!steps) {
+            tracker.hide();
+            return;
+        }
+        $.each(steps, function (index, step) {
+            var item = $('<li>').addClass('order-step')
+                .toggleClass('reached', step.reached)
+                .toggleClass('current', step.current);
+            if (step.current) {
+                item.attr('aria-current', 'step');
+            }
+            item.append($('<span class="order-step-name">').text(step.text));
+            item.append($('<span class="order-step-date">').text(step.date ? shortDate(step.date) : ''));
+            tracker.append(item);
+        });
+        tracker.show();
+    }
+
+    function renderOrderStatus(id, order) {
+        currentOrderId = id;
+        currentOrder = order;
+        $('#orderStatus').text(orderStatusLabel(order.status).text.toLowerCase());
+        renderTracker(order);
+        $('#cancelOrderBox').toggle(order.status === 'CONFIRMED');
+        if (checkoutFailed(order)) {
+            $('#cancelledNote').text('This order could not be placed: ' + order.cancelReason +
+                (/[.!?]$/.test(order.cancelReason) ? ' ' : '. ') + 'You were not charged.').show();
+        } else if (order.status === 'CANCELLED') {
+            var when = order.cancelledAt ? ' on ' + String(order.cancelledAt).split('.')[0].replace('T', ' ') : '';
+            $('#cancelledNote').text('This order was cancelled' + when + '. ' +
+                (order.stockRestored === false ? 'Its items are being returned to stock. ' : 'Its items were returned to stock. ') +
+                refundLabel(order)).show();
+        } else {
+            $('#cancelledNote').hide();
+        }
+    }
+
+    function cancelOrder() {
+        var refund = currentOrder ? itemsRefundAmount(currentOrder) : 0;
+        var question = 'Cancel this order? Its items will go back into stock' +
+            (refund > 0 ? ' and ' + formatMoney(refund, orderCurrency(currentOrder)) +
+                          ' for the items will be refunded (shipping is not refunded).'
+                        : '.');
+        if (!currentOrderId || !window.confirm(question)) {
+            return;
+        }
+        $('#cancelOrderButton').prop('disabled', true);
+        $.ajax({
+            url: "/orders/" + encodeURIComponent(currentOrderId) + "/cancel",
+            type: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            data: "{}",
+            success: function (order) {
+                renderOrderStatus(currentOrderId, order);
+                showUserMessage('Your order was cancelled. ' + refundLabel(order), 'success');
+            },
+            error: function (jqXHR) {
+                $('#cancelOrderButton').prop('disabled', false);
+                showUserMessage(messageFrom(jqXHR, 'Could not cancel the order right now. Please try again.'));
+            }
+        });
+    }
+
+    /* ---- Returns and replacements (delivered orders). Everything from the server is inserted as text. ---- */
+
+    function sockName(itemId, cell) {
+        cell.text(itemId);
+        $.getJSON('/catalogue/' + encodeURIComponent(itemId), function (sock) {
+            if (sock && sock.name) {
+                cell.text(sock.name);
+            }
+        });
+    }
+
+    function renderReturns(summary) {
+        var list = $('#returnList').empty();
+        $.each(summary.returns || [], function (index, ret) {
+            var label = returnStatusLabel(ret.status);
+            var head = $('<p>')
+                .append($('<strong>').text(returnTitle(ret) + ' '))
+                .append($('<span class="label">').addClass(label.css).text(label.text));
+            if (ret.requestedAt) {
+                head.append($('<small class="text-muted">').text(' requested ' + shortDate(ret.requestedAt)));
+            }
+            var lines = $('<ul class="list-unstyled">');
+            $.each(ret.lines || [], function (i, line) {
+                var item = $('<li>');
+                var name = $('<span>');
+                item.append(document.createTextNode(line.quantity + ' \u00d7 ')).append(name);
+                if (line.damaged) {
+                    item.append(document.createTextNode(' (damaged)'));
+                }
+                sockName(line.itemId, name);
+                lines.append(item);
+            });
+            var card = $('<div class="well well-sm">').append(head).append(lines)
+                .append($('<p>').text(returnNote(ret)));
+            if (ret.status === 'REQUESTED') {
+                var cancel = $('<button type="button" class="btn btn-default btn-sm">').text('Cancel this return');
+                cancel.on('click', function () { cancelReturn(ret, cancel); });
+                card.append(cancel);
+            }
+            list.append(card);
+        });
+
+        var remaining = summary.remaining || {};
+        var left = Object.keys(remaining).filter(function (id) { return remaining[id] > 0; });
+        var note = '';
+        if (summary.returnableUntil) {
+            var until = shortDate(summary.returnableUntil);
+            if (!left.length) {
+                note = 'Everything on this order has been returned.';
+            } else if (summary.returnable) {
+                note = 'You can return or replace items from this order until ' + until + '.';
+            } else {
+                note = 'The return window for this order closed on ' + until + '.';
+            }
+        }
+        $('#returnWindowNote').text(note).toggle(!!note);
+
+        var rows = $('#returnLines').empty();
+        $.each(left, function (index, itemId) {
+            var name = $('<td>');
+            sockName(itemId, name);
+            var input = $('<input type="number" class="form-control input-sm" min="0" step="1" value="0">')
+                .attr('max', remaining[itemId]).attr('data-item-id', itemId)
+                .attr('aria-label', 'How many to return');
+            rows.append($('<tr>').append(name).append($('<td>').text(remaining[itemId]))
+                .append($('<td>').append(input)));
+        });
+        $('#returnForm').toggle(!!summary.returnable && left.length > 0);
+        $('#returnsBox').toggle(!!note || (summary.returns || []).length > 0);
+    }
+
+    function cancelReturn(ret, button) {
+        var question = 'Cancel this return?' + (ret.type === 'REPLACEMENT'
+            ? ' The socks set aside for your replacement go back into stock.' : '') +
+            ' You can ask again while the return window is open.';
+        if (!currentOrderId || !window.confirm(question)) {
+            return;
+        }
+        button.prop('disabled', true);
+        $.ajax({
+            url: "/orders/" + encodeURIComponent(currentOrderId) + "/returns/" + encodeURIComponent(ret.id) + "/cancel",
+            type: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            data: "{}",
+            success: function (cancelled) {
+                showUserMessage(returnNote(cancelled), 'success');
+                loadReturns(currentOrderId);
+            },
+            error: function (jqXHR) {
+                button.prop('disabled', false);
+                showUserMessage(messageFrom(jqXHR, 'Could not cancel the return right now. Please try again.'));
+            }
+        });
+    }
+
+    function loadReturns(id) {
+        $.getJSON('/orders/' + encodeURIComponent(id) + '/returns').done(renderReturns); // hidden if it can't load
+    }
+
+    function requestReturn() {
+        var quantities = {};
+        $('#returnLines input[data-item-id]').each(function () {
+            quantities[$(this).attr('data-item-id')] = $(this).val();
+        });
+        var type = $('input[name=returnType]:checked').val();
+        var body = returnRequestBody(type, $('#returnReason').val(), quantities);
+        if (!body) {
+            showUserMessage('Choose how many of each sock to return.');
+            return;
+        }
+        var question = type === 'REPLACEMENT'
+            ? 'Ask for a replacement? The same socks are set aside now and sent once yours arrive back.'
+            : 'Ask for a refund? What you paid for these socks is refunded once they arrive back.';
+        if (!currentOrderId || !window.confirm(question)) {
+            return;
+        }
+        $('#returnButton').prop('disabled', true);
+        $.ajax({
+            url: "/orders/" + encodeURIComponent(currentOrderId) + "/returns",
+            type: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            data: JSON.stringify(body),
+            success: function (ret) {
+                $('#returnButton').prop('disabled', false);
+                $('#returnReason').val('');
+                showUserMessage('Your return was requested. ' + returnNote(ret), 'success');
+                loadReturns(currentOrderId);
+            },
+            error: function (jqXHR) {
+                $('#returnButton').prop('disabled', false);
+                showUserMessage(messageFrom(jqXHR, 'Could not request the return right now. Please try again.'));
+            }
+        });
+    }
+
+    /* Only "/orders/<24 hex>" is accepted from ?order=: anything else (another site, a javascript: or
+     * protocol-relative URL, a path elsewhere in the shop) is never fetched. */
+    var ORDER_PATH = /^\/orders\/[0-9a-f]{24}$/;
+
+    function showOrderNotFound() {
+        $('#orderNumber').text('');
+        $('#cancelOrderBox').hide();
+        showUserMessage('Order not found.');
+    }
+
+    /* Name and address as text nodes: values from the order are never parsed as HTML. */
+    function addressBlock(customer, address) {
+        customer = customer || {};
+        address = address || {};
+        var lines = [
+            [customer.firstName, customer.lastName],
+            [address.number, address.street],
+            [address.city],
+            [address.country],
+            [address.postcode]
+        ];
+        var p = $('<p></p>');
+        $.each(lines, function (index, parts) {
+            if (index > 0) {
+                p.append($('<br>'));
+            }
+            var text = $.grep(parts, function (part) { return part !== undefined && part !== null && part !== ''; })
+                .join(' ');
+            p.append(document.createTextNode(text));
+        });
+        return p;
+    }
+
     $(document).ready(function () {
-        var orderUrl = $.query.get('order') ? $.query.get('order') : "#";
+        var orderUrl = $.query.get('order');
+        if (typeof orderUrl !== 'string' || !ORDER_PATH.test(orderUrl)) {
+            showOrderNotFound();
+            return;
+        }
         console.log("getting " + orderUrl);
         $.getJSON(orderUrl, {}, function (data) {
-            var selfRef = data._links.self.href;
-            var split = selfRef.split("/");
-            var id = split[split.length - 1];
+            var id = orderUrl.split("/")[2];
             var cartTotal = 0;
             var numItemsInCart = 0;
             var shipping = 4.99;
-            //$('#orderTotal').text('$' + data.total.toFixed(2));
+            // Every amount on an order is in the currency it was placed in (USD for older orders).
+            var currency = orderCurrency(data);
+            function money(value) {
+                return formatMoney(value, currency);
+            }
+            // Orders placed since coupons were added record their own pricing. Older ones read back with
+            // subtotal and shipping 0; Premium orders legitimately have shipping 0, so check for those too.
+            var hasSavedPricing = typeof data.subtotal === 'number' && typeof data.total === 'number' &&
+                (data.premium === true || data.shipping > 0);
             $('#orderNumber').text(id);
             $('#orderDate').text(data.date.split(".")[0].replace("T", " "));
-            $('#orderStatus').text("shipped");
+            renderOrderStatus(id, data);
+            if (data.status === 'DELIVERED') {
+                loadReturns(id);
+            } else if (data.status === 'SHIPPED') {
+                $('#returnWindowNote').text(shippedReturnNote()).show();
+                $('#returnsBox').show();
+            }
             $.each(data.items, function (index, item) {
                 $.getJSON('/catalogue/' + item.itemId, function (data) {
                     console.log(JSON.stringify(data));
+                    // The price paid, as recorded on the order (in its currency), not today's catalogue price.
+                    var unitPrice = typeof item.unitPrice === 'number' ? item.unitPrice : data.price;
                     $('#tableOrder').append(' <tr>\
                                                 <td>\
                                                     <a href="#">\
@@ -226,34 +550,57 @@ _________________________________________________________ -->
                                                     <a href="#">' + data.name + '</a>\
                                                 </td>\
                                                 <td>' + item.quantity + '</td>\
-                                                <td>$' + data.price.toFixed(2) + '</td>\
-                                                <td>$0.00</td>\
-                                                <td>$' + (item.quantity * data.price).toFixed(2) + '</td>\
+                                                <td>' + money(unitPrice) + '</td>\
+                                                <td>' + money(0) + '</td>\
+                                                <td>' + money(Math.round(item.quantity * unitPrice * 100) / 100) + '</td>\
                                             </tr>');
-                    cartTotal = cartTotal + item.quantity * data.price;
+                    cartTotal = Math.round(cartTotal * 100 + item.quantity * Math.round(unitPrice * 100)) / 100;
                     console.log("Cur total: " + cartTotal);
                     numItemsInCart = numItemsInCart + item.quantity;
                 }).always(function () {
                     console.log("Final counts: $" + cartTotal + ", with " + numItemsInCart + " items.");
-                    $('#orderSubtotal').text('$' + cartTotal.toFixed(2));
-                    $('#orderShipping').text('$' + shipping.toFixed(2));
-                    $('#orderTotal').text('$' + (cartTotal + shipping).toFixed(2));
+                    if (hasSavedPricing) {
+                        // Show what was actually charged, as recorded on the order (prices may have changed since).
+                        $('#orderSubtotal').text(money(data.subtotal));
+                        if (data.premium && data.memberDiscount > 0) {
+                            $('#orderMemberDiscount').text('-' + money(data.memberDiscount));
+                            $('#orderMemberRow').show();
+                        }
+                        if (data.couponCode && data.discount > 0) {
+                            $('#orderDiscountCode').text(data.couponCode);
+                            $('#orderDiscount').text('-' + money(data.discount));
+                            $('#orderDiscountRow').show();
+                        }
+                        if (data.pointsRedeemed > 0) {
+                            $('#orderPointsUsed').text(data.pointsRedeemed + ' pts');
+                            $('#orderPointsDiscount').text('-' + money(data.pointsDiscount));
+                            $('#orderPointsRow').show();
+                        }
+                        var pointsNote = loyaltyNote(data);
+                        if (pointsNote) {
+                            $('#orderPointsNote').text(pointsNote);
+                            $('#orderPointsNoteRow').show();
+                        }
+                        $('#orderShipping').text(data.premium ? 'FREE \u2013 Premium' : money(data.shipping));
+                        $('#orderTotal').text(money(data.total));
+                        var saved = Math.round(((data.memberDiscount || 0) + (data.discount || 0) + (data.shippingDiscount || 0)) * 100) / 100;
+                        if (saved > 0) {
+                            $('#orderSavings').text('You saved ' + money(saved) + ' on this order' +
+                                (data.premium ? ' with Premium.' : '.'));
+                            $('#orderSavingsRow').show();
+                        }
+                    } else {
+                        // Orders placed before coupons existed (USD): recalculate as before.
+                        $('#orderSubtotal').text(money(cartTotal));
+                        $('#orderShipping').text(money(shipping));
+                        $('#orderTotal').text(money(Math.round((cartTotal + shipping) * 100) / 100));
+                    }
                 });
             })
-            $('#addressInvoice').replaceWith('\
-                <p>' + data.customer.firstName + ' ' + data.customer.lastName + '\
-                    <br>' + data.address.number + ' ' + data.address.street + '\
-                    <br>' + data.address.city + '\
-                    <br>' + data.address.country + '\
-                    <br>' + data.address.postcode + '\
-                </p>');
-            $('#addressShipping').replaceWith('\
-                <p>' + data.customer.firstName + ' ' + data.customer.lastName + '\
-                    <br>' + data.address.number + ' ' + data.address.street + '\
-                    <br>' + data.address.city + '\
-                    <br>' + data.address.country + '\
-                    <br>' + data.address.postcode + '\
-                </p>');
+            $('#addressInvoice').empty().append(addressBlock(data.customer, data.address));
+            $('#addressShipping').empty().append(addressBlock(data.customer, data.address));
+        }).fail(function () {
+            showOrderNotFound();
         });
     });
 </script>
